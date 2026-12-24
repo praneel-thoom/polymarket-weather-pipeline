@@ -11,7 +11,7 @@ DATA_DIR = pathlib.Path(__file__).parent.parent / "data" / "gold_snapshot"
 st.set_page_config(page_title="Hurricane Market Signal Pipeline", layout="wide")
 st.title("Hurricane Prediction Market vs Weather Signal Dashboard")
 st.caption("Polymarket Cat 5 Hurricane US Landfall odds vs atmospheric pressure")
-st.info("Serving a snapshot from May 23 to Aug 17 2026 (30-min windows). Live streaming paused while AWS credits are refreshed.")
+st.info("Serving a snapshot from May 23 to Aug 17 2026: market prices in 30-min windows, weather as hourly modelled historical conditions. Live streaming paused while AWS credits are refreshed.")
 
 @st.cache_data(ttl=3600)
 def load_data():
@@ -26,12 +26,12 @@ def load_data():
 
     weather_df = con.execute(f"""
         SELECT window_ts, location_id,
-               avg_pressure, avg_wind_speed, avg_humidity, avg_temperature
+               pressure_msl_hpa, wind_speed_ms, relative_humidity_pct, temperature_c
         FROM read_parquet('{DATA_DIR}/weather_windows.parquet')
         ORDER BY window_ts
     """).df()
     weather_df["ts"] = pd.to_datetime(weather_df["window_ts"], unit="s", utc=True)
-    weather_df = weather_df.dropna(subset=["avg_pressure"])
+    weather_df = weather_df.dropna(subset=["pressure_msl_hpa"])
     con.close()
     return poly_df, weather_df
 
@@ -43,19 +43,19 @@ location = st.selectbox("Select Location", ["miami", "houston", "new_orleans"], 
 weather_filtered = weather_df[weather_df["location_id"] == location].copy()
 
 merged = poly_df[["window_ts", "ts", "avg_yes_price"]].merge(
-    weather_filtered[["window_ts", "avg_pressure"]],
+    weather_filtered[["window_ts", "pressure_msl_hpa"]],
     on="window_ts",
     how="inner"
 )
 
-corr = merged["avg_yes_price"].corr(merged["avg_pressure"])
+corr = merged["avg_yes_price"].corr(merged["pressure_msl_hpa"])
 
 current_price = poly_df["avg_yes_price"].iloc[-1]
 prev_price = poly_df["avg_yes_price"].iloc[-2]
 price_delta = current_price - prev_price
 
-current_pressure = weather_filtered["avg_pressure"].iloc[-1]
-prev_pressure = weather_filtered["avg_pressure"].iloc[-2]
+current_pressure = weather_filtered["pressure_msl_hpa"].iloc[-1]
+prev_pressure = weather_filtered["pressure_msl_hpa"].iloc[-2]
 pressure_delta = current_pressure - prev_pressure
 
 col1, col2, col3, col4 = st.columns(4)
@@ -73,7 +73,7 @@ fig.add_trace(
     secondary_y=False
 )
 fig.add_trace(
-    go.Scatter(x=weather_filtered["ts"], y=weather_filtered["avg_pressure"],
+    go.Scatter(x=weather_filtered["ts"], y=weather_filtered["pressure_msl_hpa"],
               name=f"{location.replace('_', ' ').title()} Pressure (hPa)",
               line=dict(color="steelblue", width=2),
               hovertemplate="%{x}<br>Pressure: %{y:.1f} hPa<extra></extra>"),
@@ -94,19 +94,19 @@ fig.add_vrect(
 )
 fig.add_annotation(
     x="2026-07-25 09:00:00", y=1, yref="paper",
-    text="Pipeline down", showarrow=False,
+    text="No market data", showarrow=False,
     font=dict(size=11, color="gray"), yanchor="top"
 )
 st.plotly_chart(fig, use_container_width=True)
 
 st.subheader(f"Pressure vs Market Price ({location.replace('_', ' ').title()})")
-m, b = np.polyfit(merged["avg_pressure"], merged["avg_yes_price"], 1)
-x_line = np.linspace(merged["avg_pressure"].min(), merged["avg_pressure"].max(), 100)
+m, b = np.polyfit(merged["pressure_msl_hpa"], merged["avg_yes_price"], 1)
+x_line = np.linspace(merged["pressure_msl_hpa"].min(), merged["pressure_msl_hpa"].max(), 100)
 y_line = m * x_line + b
 
 scatter_fig = go.Figure()
 scatter_fig.add_trace(go.Scatter(
-    x=merged["avg_pressure"], y=merged["avg_yes_price"],
+    x=merged["pressure_msl_hpa"], y=merged["avg_yes_price"],
     mode="markers",
     marker=dict(color="orange", opacity=0.5, size=6),
     name="Observations",
@@ -129,3 +129,10 @@ st.plotly_chart(scatter_fig, use_container_width=True)
 if st.button("Refresh Now"):
     st.cache_data.clear()
     st.rerun()
+
+st.caption(
+    "Weather data by [Open-Meteo.com](https://open-meteo.com/), licensed under "
+    "[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). "
+    "Changes: selected variables and cities, renamed columns, requested in m/s; values otherwise unmodified. "
+    "These are modelled historical conditions, not forecasts."
+)

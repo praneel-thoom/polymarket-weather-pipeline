@@ -16,3 +16,7 @@ venv/
 .DS_Store
 data/silver/
 polymarket-local-backup/
+
+# Tomorrow.io data (logs/ above also holds some): its terms prohibit redistribution. Never commit it.
+data/sample/*weather_forecasts.parquet
+data/mart_*.csv
