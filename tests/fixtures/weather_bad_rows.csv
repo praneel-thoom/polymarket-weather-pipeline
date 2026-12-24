@@ -1,0 +1,13 @@
+batch,event_time,location_id,wind_speed,pressure_hpa
+backfill_kmh,2026-07-14T00:00:00Z,miami,14.7,1014.9
+backfill_kmh,2026-07-14T01:00:00Z,miami,9.4,1015.3
+backfill_kmh,2026-07-14T02:00:00Z,miami,8.3,1015.6
+backfill_kmh,2026-07-14T00:00:00Z,houston,10.1,1011.2
+backfill_kmh,2026-07-14T01:00:00Z,houston,7.6,1011.0
+backfill_kmh,2026-07-14T01:00:00Z,houston,7.6,1011.0
+live_ms,2026-08-02T00:00:00Z,miami,2.1,1018.0
+live_ms,2026-08-02T01:00:00Z,miami,3.0,1018.2
+live_ms,2026-08-02T02:00:00Z,miami,1.8,1018.1
+live_ms,2026-08-02T00:00:00Z,houston,2.6,1016.9
+live_ms,2026-08-02T01:00:00Z,houston,35.0,990.5
+live_ms,2026-08-02T00:00:00Z,miami,2.4,1018.0
