@@ -1,0 +1,29 @@
+version: 2
+
+models:
+  - name: mart_lead_lag
+    description: Hourly market prices joined to hourly Open-Meteo conditions for Miami, New Orleans and Houston.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [window_ts, market_id, location_id]
+    columns:
+      - name: window_ts
+        data_tests:
+          - not_null
+      - name: avg_yes_price
+        data_tests:
+          - not_null
+          - between:
+              arguments:
+                min_value: 0
+                max_value: 1
+      - name: weather_rows
+        description: Must be 1, because weather is hourly.
+        data_tests:
+          - between:
+              arguments:
+                min_value: 1
+                max_value: 1
+  - name: mart_signal_accuracy
+    description: Price moves over 5 percent, by market and direction.

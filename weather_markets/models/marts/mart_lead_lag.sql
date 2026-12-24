@@ -1,25 +1,24 @@
+{{ config(materialized='external', location='../data/marts/mart_lead_lag.parquet') }}
+
+-- Hourly market prices joined to hourly modelled weather for each city. Weather is hourly,
+-- so the windows are hourly too; nothing is interpolated.
 with polymarket as (
     select
-        event_time,
         market_id,
         yes_price,
         price_change_pct,
-        price_direction,
-        cast(epoch(event_time) / 1800 as bigint) * 1800 as window_ts
+        {{ window_epoch('event_time', 3600) }} as window_ts
     from {{ ref('stg_polymarket_events') }}
 ),
 
 weather as (
     select
-        event_time,
         location_id,
-        wind_speed,
-        pressure_sea_level,
-        pressure_anomaly,
-        humidity,
-        precip_probability,
-        wind_severity,
-        cast(epoch(event_time) / 1800 as bigint) * 1800 as window_ts
+        wind_speed_ms,
+        pressure_msl_hpa,
+        relative_humidity_pct,
+        temperature_c,
+        {{ window_epoch('event_time', 3600) }} as window_ts
     from {{ ref('stg_weather_forecasts') }}
 ),
 
@@ -38,10 +37,11 @@ weather_agg as (
     select
         window_ts,
         location_id,
-        avg(wind_speed) as avg_wind_speed,
-        avg(pressure_sea_level) as avg_pressure,
-        avg(humidity) as avg_humidity,
-        avg(precip_probability) as avg_precip_prob
+        avg(wind_speed_ms) as wind_speed_ms,
+        avg(pressure_msl_hpa) as pressure_msl_hpa,
+        avg(relative_humidity_pct) as relative_humidity_pct,
+        avg(temperature_c) as temperature_c,
+        count(*) as weather_rows
     from weather
     group by window_ts, location_id
 )
@@ -54,10 +54,11 @@ select
     p.avg_price_change_pct,
     p.tick_count,
     w.location_id,
-    w.avg_wind_speed,
-    w.avg_pressure,
-    w.avg_humidity,
-    w.avg_precip_prob
+    w.wind_speed_ms,
+    w.pressure_msl_hpa,
+    w.relative_humidity_pct,
+    w.temperature_c,
+    w.weather_rows
 from poly_agg p
 inner join weather_agg w on p.window_ts = w.window_ts
 order by p.window_ts, w.location_id

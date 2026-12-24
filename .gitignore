@@ -12,6 +12,7 @@ weather_markets/dbt_packages/
 weather_markets/logs/
 .streamlit/secrets.toml
 venv/
+.venv/
 
 .DS_Store
 data/silver/
@@ -20,3 +21,8 @@ polymarket-local-backup/
 # Tomorrow.io data (logs/ above also holds some): its terms prohibit redistribution. Never commit it.
 data/sample/*weather_forecasts.parquet
 data/mart_*.csv
+
+# dbt-duckdb database file (rebuilt by make build)
+weather_markets/*.duckdb
+weather_markets/*.duckdb.wal
+weather_markets/.user.yml

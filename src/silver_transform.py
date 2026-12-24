@@ -1,15 +1,12 @@
 import os
+
 from pyspark.sql import SparkSession
-from pyspark.sql.functions import col, round as spark_round, when
-from pyspark.sql.types import StructType, StructField, StringType, DoubleType, TimestampType
+from pyspark.sql.types import DoubleType, StringType, StructField, StructType, TimestampType
 
 BUCKET = os.environ["AWS_BUCKET"]
 BRONZE_POLY = f"s3a://{BUCKET}/bronze/polymarket_events"
-BRONZE_WEATHER = f"s3a://{BUCKET}/bronze/weather_forecasts"
 SILVER_POLY = f"s3a://{BUCKET}/silver/polymarket_events"
-SILVER_WEATHER = f"s3a://{BUCKET}/silver/weather_forecasts"
 CHECKPOINT_POLY = f"s3a://{BUCKET}/checkpoints/silver_polymarket_events"
-CHECKPOINT_WEATHER = f"s3a://{BUCKET}/checkpoints/silver_weather_forecasts"
 
 poly_silver_schema = StructType([
     StructField("event_time", TimestampType()),
@@ -92,32 +89,5 @@ poly_query = poly_bronze_stream.writeStream \
     .trigger(processingTime="30 seconds") \
     .start()
 
-# --- Weather transform is stateless (no lag/window needed), so it can be a
-# plain append streaming query straight from bronze to silver. ---
-weather_bronze_stream = spark.readStream.format("delta").load(BRONZE_WEATHER)
-
-weather_silver_stream = weather_bronze_stream \
-    .withColumn("wind_severity",
-        when(col("windSpeed") >= 33, "HURRICANE")
-        .when(col("windSpeed") >= 17, "GALE")
-        .when(col("windSpeed") >= 7, "MODERATE")
-        .otherwise("CALM")
-    ) \
-    .withColumn("pressure_anomaly", spark_round(col("pressureSeaLevel") - 1013.25, 2)) \
-    .select(
-        "event_time", "location_id", "forecast_time",
-        "windSpeed", "windGust", "windDirection",
-        "pressureSeaLevel", "pressure_anomaly",
-        "humidity", "precipitationProbability",
-        "temperature", "weatherCode", "wind_severity"
-    )
-
-weather_query = weather_silver_stream.writeStream \
-    .format("delta") \
-    .outputMode("append") \
-    .option("checkpointLocation", CHECKPOINT_WEATHER) \
-    .trigger(processingTime="60 seconds") \
-    .start(SILVER_WEATHER)
-
 print("Silver streaming started: bronze -> silver, continuous.")
-spark.streams.awaitAnyTermination()
+poly_query.awaitTermination()

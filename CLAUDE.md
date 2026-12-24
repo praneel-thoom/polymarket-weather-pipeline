@@ -4,26 +4,25 @@ Tests whether Polymarket hurricane-market odds move before or after weather and 
 
 ## Architecture
 
-- **Market data, live path (paused):** `src/poll_polymarket.py` → Kafka topic `polymarket_events` → `src/spark_stream.py` → Delta bronze on S3 → `src/silver_transform.py` → silver → `src/gold_transform.py` → gold.
-- **Weather, batch only:** `src/backfill_weather.py` fetches hourly modelled historical conditions from the Open-Meteo archive (m/s, `pressure_msl`) into `data/raw/`. The weather queries in `spark_stream.py` and `silver_transform.py` are inactive, because nothing produces to `weather_forecasts` any more.
+- **Market data, live path (paused):** `src/poll_polymarket.py` → Kafka topic `polymarket_events` → `src/spark_stream.py` → Delta bronze on S3 → `src/silver_transform.py` → silver (price changes) → `src/gold_transform.py` → gold (moves over 5%). Polymarket only; there is no streaming weather path.
+- **Weather, batch only:** `src/backfill_weather.py` fetches hourly modelled historical conditions from the Open-Meteo archive (m/s, `pressure_msl`) into `data/raw/`.
 - **Market history, batch:** `src/backfill_polymarket.py` calls the v2 `prices-history` endpoint and writes to `data/raw/`. There is no bronze loader yet.
-- **Modelling:** dbt with DuckDB in `weather_markets/` (staging views, then marts).
-- **Serving:** `src/dashboard.py` (Streamlit) reads `data/gold_snapshot/*.parquet`.
+- **Modelling:** dbt with DuckDB in `weather_markets/`. Staging reads `data/raw/bronze_polymarket_events.parquet` (deduplicated, up to Aug 17, change left null when the previous price is over 65 minutes old, because hourly backfill ticks jitter by a few seconds) and `data/raw/weather_open_meteo.parquet`. Marts are hourly and written as parquet to `data/marts/` (external materialization); `window_epoch` floors timestamps.
+- **Serving:** `src/dashboard.py` (Streamlit) reads `data/marts/*.parquet`. Streamlit Cloud installs `src/requirements.txt`.
 - **Checks:** `src/quality_checks.py` (duplicate keys, wind-unit batches), tested in `tests/`.
 
 ### Data in the repo
 - `data/raw/`: full Polymarket bronze history, and Open-Meteo weather from May 23 to Aug 17 2026.
 - `data/sample/`: small Polymarket bronze and silver samples that keep their real defects; `manifest.json` lists the defect counts. Rebuild with `scripts/make_sample.py`.
 - `data/reference/`: markets, 30-minute prices, NHC outlooks and advisories.
-- `data/gold_snapshot/`: what the dashboard serves. Market data is in 30-minute windows; weather is hourly.
+- `data/marts/`: mart parquet files the dashboard serves, rebuilt by `make build`. Commit them when the models change.
 - `tests/fixtures/weather_bad_rows.csv`: made-up rows for the km/h and duplicate-row bugs.
 
 ## How to run
 
 ```bash
-pip install -r requirements.txt
-streamlit run src/dashboard.py                      # snapshot dashboard
-python -m pytest -q && ruff check src tests scripts # tests and lint
+make setup build test dashboard   # venv, dbt build, ruff + pytest + dbt test, Streamlit
+pip install -r requirements-streaming.txt   # only for the Kafka/Spark jobs (Java 17)
 python src/backfill_weather.py --start 2026-05-23 --end 2026-08-17 --out data/raw/weather_open_meteo.parquet
 python src/backfill_polymarket.py --start 2026-12-21 --end 2026-12-22 [--token-id ... --market-id ...]
 ```
@@ -33,7 +32,7 @@ The backfill scripts refuse to overwrite existing files. Fine-grained Polymarket
 ## Rules
 
 - One phase per branch.
-- Run the tests (and ruff) before every commit.
+- Run `make test` (ruff, pytest, dbt tests) before every commit.
 - Never commit secrets.
 - Never claim something in the README that the code does not do.
 - Never read a Delta folder with a parquet wildcard. Use DuckDB's `delta_scan`. A wildcard also reads files that OPTIMIZE replaced, and `**/*.parquet` reads `_delta_log` checkpoints too: that is where the 95.9 million-row null row came from.

@@ -1,13 +1,11 @@
+-- Hourly modelled historical conditions from the Open-Meteo archive (not forecasts).
 select
     event_time,
     location_id,
-    forecast_time,
-    windSpeed as wind_speed,
-    windGust as wind_gust,
-    pressureSeaLevel as pressure_sea_level,
-    pressure_anomaly,
-    humidity,
-    precipitationProbability as precip_probability,
-    temperature,
-    wind_severity
-from read_parquet('../data/silver/weather_forecasts/**/*.parquet')
+    wind_speed_ms,
+    wind_gust_ms,
+    pressure_msl_hpa,
+    relative_humidity_pct,
+    temperature_c,
+    source
+from read_parquet('../data/raw/weather_open_meteo.parquet')

@@ -1,4 +1,5 @@
 import os
+
 from pyspark.sql import SparkSession
 
 BUCKET = os.environ["AWS_BUCKET"]
@@ -20,7 +21,7 @@ spark = SparkSession.builder \
 
 spark.sparkContext.setLogLevel("WARN")
 
-for table in ["polymarket_events", "weather_forecasts"]:
+for table in ["polymarket_events"]:
     path = f"s3a://{BUCKET}/silver/{table}"
     print(f"Compacting {path} ...")
     spark.sql(f"OPTIMIZE delta.`{path}`")
