@@ -1,0 +1,23 @@
+version: 2
+
+models:
+  - name: stg_polymarket_events
+    description: Deduplicated Polymarket prices from the bronze history up to Aug 17 2026, with price changes.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [event_time, market_id]
+    columns:
+      - name: yes_price
+        data_tests:
+          - not_null
+          - between:
+              arguments:
+                min_value: 0
+                max_value: 1
+      - name: prev_price
+        data_tests:
+          - between:
+              arguments:
+                min_value: 0
+                max_value: 1

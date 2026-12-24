@@ -1,0 +1,5 @@
+# Kafka producer and Spark jobs (needs Java 17 and AWS credentials).
+pyspark==3.5.3
+kafka-python
+boto3
+requests

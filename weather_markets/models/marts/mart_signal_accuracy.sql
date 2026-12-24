@@ -1,3 +1,5 @@
+{{ config(materialized='external', location='../data/marts/mart_signal_accuracy.parquet') }}
+
 with moves as (
     select
         event_time,

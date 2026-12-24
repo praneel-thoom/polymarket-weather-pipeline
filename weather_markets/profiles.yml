@@ -1,0 +1,7 @@
+weather_markets:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: weather_markets.duckdb
+      threads: 4

@@ -17,8 +17,10 @@ REPO = Path(__file__).resolve().parent.parent
 OUT = REPO / "data" / "sample"
 BACKUP = Path.home() / "polymarket-local-backup"
 
-WINDOWS = ("(event_time >= TIMESTAMPTZ '2026-07-14 00:00:00+00' AND event_time < TIMESTAMPTZ '2026-07-18 00:00:00+00') OR "
-           "(event_time >= TIMESTAMPTZ '2026-08-02 00:00:00+00' AND event_time < TIMESTAMPTZ '2026-08-06 00:00:00+00') OR "
+WINDOWS = ("(event_time >= TIMESTAMPTZ '2026-07-14 00:00:00+00' "
+           "AND event_time < TIMESTAMPTZ '2026-07-18 00:00:00+00') OR "
+           "(event_time >= TIMESTAMPTZ '2026-08-02 00:00:00+00' "
+           "AND event_time < TIMESTAMPTZ '2026-08-06 00:00:00+00') OR "
            "event_time IS NULL")
 TABLES = {"silver_polymarket_events": "silver/polymarket_events",
           "bronze_polymarket_events": "bronze/polymarket_events"}
@@ -28,7 +30,8 @@ def extract(con):
     con.execute("LOAD delta")
     OUT.mkdir(parents=True, exist_ok=True)
     for name, path in TABLES.items():
-        con.execute(f"COPY (SELECT * FROM delta_scan('{BACKUP / path}') WHERE {WINDOWS} ORDER BY event_time, market_id) "
+        con.execute(f"COPY (SELECT * FROM delta_scan('{BACKUP / path}') WHERE {WINDOWS} "
+                    f"ORDER BY event_time, market_id) "
                     f"TO '{OUT / name}.parquet' (FORMAT parquet, COMPRESSION zstd)")
 
 
@@ -41,8 +44,10 @@ def describe(con, name, path):
     defects = {
         "null_event_time_rows": q(f"SELECT count(*) FROM {s} WHERE event_time IS NULL"),
         "duplicate_key_extra_rows": q(f"SELECT count(*) - count(DISTINCT (event_time, market_id)) FROM {s}"),
-        "exact_duplicate_extra_rows": q(f"SELECT count(*) - (SELECT count(*) FROM (SELECT DISTINCT * FROM {s})) FROM {s}"),
-        "duplicate_keys": q(f"SELECT count(*) FROM (SELECT event_time, market_id FROM {s} GROUP BY ALL HAVING count(*) > 1)"),
+        "exact_duplicate_extra_rows": q(
+            f"SELECT count(*) - (SELECT count(*) FROM (SELECT DISTINCT * FROM {s})) FROM {s}"),
+        "duplicate_keys": q(
+            f"SELECT count(*) FROM (SELECT event_time, market_id FROM {s} GROUP BY ALL HAVING count(*) > 1)"),
         "duplicate_keys_with_conflicting_values": q(
             f"SELECT count(*) FROM (SELECT event_time, market_id FROM {s} GROUP BY ALL "
             "HAVING count(*) > 1 AND count(DISTINCT yes_price) > 1)"),
@@ -85,7 +90,8 @@ def manifest(con):
                                        "only on disk; delta_scan skips them",
             "delta_log_checkpoints": "silver/polymarket_events/_delta_log/*.checkpoint.parquet holds 95,945,803 rows; "
                                      "a recursive **/*.parquet glob reads them, which matches the null row "
-                                     "(tick_count 95,945,803) once present in data/gold_snapshot/polymarket_windows.parquet",
+                                     "(tick_count 95,945,803) once present in "
+                                     "data/gold_snapshot/polymarket_windows.parquet",
         },
     }
 

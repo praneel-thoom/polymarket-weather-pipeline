@@ -1,7 +1,8 @@
-import requests
 import json
 import time
 from datetime import datetime, timezone
+
+import requests
 from kafka import KafkaProducer
 
 MARKETS = {

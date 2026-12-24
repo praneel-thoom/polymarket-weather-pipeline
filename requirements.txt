@@ -1,8 +1,12 @@
+# Dashboard, dbt models, tests and lint. Streaming jobs: requirements-streaming.txt.
 streamlit
 plotly
 pandas
 numpy
-duckdb
-boto3
-pyspark==3.5.3
-kafka-python
+duckdb==2.0.1
+pyarrow
+requests
+dbt-core==1.12.8
+dbt-duckdb==1.12.0
+pytest
+ruff==0.17.8

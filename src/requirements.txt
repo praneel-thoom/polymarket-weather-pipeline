@@ -1,6 +1,6 @@
+# Streamlit Community Cloud installs this file for the dashboard.
 streamlit
 plotly
 pandas
 numpy
 duckdb
-boto3

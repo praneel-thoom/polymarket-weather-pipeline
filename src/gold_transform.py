@@ -1,7 +1,9 @@
 import os
+
 from pyspark.sql import SparkSession
-from pyspark.sql.functions import col, abs as spark_abs, round as spark_round, when, unix_timestamp, avg, count
-from pyspark.sql.window import Window
+from pyspark.sql.functions import abs as spark_abs
+from pyspark.sql.functions import col
+from pyspark.sql.functions import round as spark_round
 
 spark = SparkSession.builder \
     .appName("GoldTransform") \
@@ -21,7 +23,6 @@ spark = SparkSession.builder \
 spark.sparkContext.setLogLevel("WARN")
 
 poly_silver = spark.read.format("delta").load(f"s3a://{os.environ['AWS_BUCKET']}/silver/polymarket_events")
-weather_silver = spark.read.format("delta").load(f"s3a://{os.environ['AWS_BUCKET']}/silver/weather_forecasts")
 
 significant_moves = poly_silver \
     .filter(spark_abs(col("price_change_pct")) > 5) \
@@ -35,35 +36,5 @@ significant_moves = poly_silver \
 significant_moves.write.format("delta").mode("overwrite").save(f"s3a://{os.environ['AWS_BUCKET']}/gold/significant_moves")
 print(f"Significant price moves: {significant_moves.count()}")
 significant_moves.show(10)
-
-poly_with_window = poly_silver \
-    .withColumn("window_ts", (unix_timestamp("event_time") / 1800).cast("long") * 1800)
-
-weather_with_window = weather_silver \
-    .withColumn("window_ts", (unix_timestamp("event_time") / 1800).cast("long") * 1800)
-
-poly_agg = poly_with_window.groupBy("window_ts", "market_id").agg(
-    avg("yes_price").alias("avg_yes_price"),
-    count("*").alias("tick_count")
-)
-
-weather_agg = weather_with_window.groupBy("window_ts", "location_id").agg(
-    avg("windSpeed").alias("avg_wind_speed"),
-    avg("pressureSeaLevel").alias("avg_pressure"),
-    avg("humidity").alias("avg_humidity"),
-    avg("precipitationProbability").alias("avg_precip_prob")
-)
-
-market_weather = poly_agg.join(weather_agg, on="window_ts", how="inner") \
-    .withColumn("avg_yes_price", spark_round(col("avg_yes_price"), 4)) \
-    .withColumn("avg_wind_speed", spark_round(col("avg_wind_speed"), 2)) \
-    .withColumn("avg_pressure", spark_round(col("avg_pressure"), 2)) \
-    .withColumn("avg_humidity", spark_round(col("avg_humidity"), 1)) \
-    .withColumn("avg_precip_prob", spark_round(col("avg_precip_prob"), 1)) \
-    .orderBy("window_ts", "location_id")
-
-market_weather.write.format("delta").mode("overwrite").save(f"s3a://{os.environ['AWS_BUCKET']}/gold/market_weather_signals")
-print(f"Market weather signal rows: {market_weather.count()}")
-market_weather.show(10)
 
 print("Gold layer complete.")
