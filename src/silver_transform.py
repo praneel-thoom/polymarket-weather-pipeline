@@ -1,93 +1,106 @@
+"""Silver: clean Polymarket bronze and append it to silver, safely enough to retry any batch.
+
+Silver only cleans and appends event_time, market_id and yes_price. Price changes are computed in dbt
+(stg_polymarket_events), so no state is kept in driver memory. Each batch drops nulls and exact
+duplicates, leaves out keys whose prices disagree within the batch, and is written with an insert-only
+MERGE on (event_time, market_id): a retried or replayed batch inserts nothing.
+
+This query writes to a new path and checkpoint (silver/polymarket_events_v2); the old silver table had
+a different schema and duplicated rows.
+"""
 import os
 
-from pyspark.sql import SparkSession
-from pyspark.sql.types import DoubleType, StringType, StructField, StructType, TimestampType
+from pyspark.sql import functions as F
 
-BUCKET = os.environ["AWS_BUCKET"]
-BRONZE_POLY = f"s3a://{BUCKET}/bronze/polymarket_events"
-SILVER_POLY = f"s3a://{BUCKET}/silver/polymarket_events"
-CHECKPOINT_POLY = f"s3a://{BUCKET}/checkpoints/silver_polymarket_events"
+KEY = ["event_time", "market_id"]
+COLUMNS = ["event_time", "market_id", "yes_price"]
 
-poly_silver_schema = StructType([
-    StructField("event_time", TimestampType()),
-    StructField("market_id", StringType()),
-    StructField("yes_price", DoubleType()),
-    StructField("prev_price", DoubleType()),
-    StructField("price_change", DoubleType()),
-    StructField("price_change_pct", DoubleType()),
-    StructField("price_direction", StringType())
-])
 
-spark = SparkSession.builder \
-    .appName("SilverStream") \
-    .config("spark.jars.packages",
-            "io.delta:delta-spark_2.12:3.2.0,"
-            "org.apache.hadoop:hadoop-aws:3.3.4,"
-            "com.amazonaws:aws-java-sdk-bundle:1.12.262") \
-    .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension") \
-    .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog") \
-    .config("spark.hadoop.fs.s3a.endpoint", f"s3.{os.environ['AWS_REGION']}.amazonaws.com") \
-    .config("spark.hadoop.fs.s3a.access.key", os.environ["AWS_ACCESS_KEY"]) \
-    .config("spark.hadoop.fs.s3a.secret.key", os.environ["AWS_SECRET_KEY"]) \
-    .config("spark.hadoop.fs.s3a.impl", "org.apache.hadoop.fs.s3a.S3AFileSystem") \
-    .config("spark.hadoop.fs.s3a.aws.credentials.provider", "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider") \
-    .getOrCreate()
+def clean_batch(batch_df):
+    """Return (clean rows, conflicting keys) for one batch of bronze rows."""
+    rows = batch_df.select(*COLUMNS).where(" AND ".join(f"{c} IS NOT NULL" for c in COLUMNS)).distinct()
+    conflicts = rows.groupBy(*KEY).count().where(F.col("count") > 1).select(*KEY)
+    return rows.join(conflicts, KEY, "left_anti"), conflicts
 
-spark.sparkContext.setLogLevel("WARN")
 
-# --- Cross-batch state for "previous price per market" ---
-# foreachBatch runs on the driver of a single long-lived streaming query,
-# so a plain dict here persists across micro-batches for the life of the job.
-# On job restart we rebuild it from whatever is already in the silver table,
-# so a redeploy doesn't produce a bogus first price_change.
-last_price_state = {}
+def merge_batch(spark, batch_df, target_path):
+    """Insert the batch's clean rows whose key is not in silver yet. Returns counts for logging."""
+    from delta.tables import DeltaTable
 
-def load_last_prices():
-    try:
-        existing = spark.read.format("delta").load(SILVER_POLY)
-        rows = (existing.groupBy("market_id")
-                .agg({"event_time": "max"})
-                .withColumnRenamed("max(event_time)", "event_time")
-                .join(existing, ["market_id", "event_time"])
-                .select("market_id", "yes_price")
-                .collect())
-        for r in rows:
-            last_price_state[r["market_id"]] = r["yes_price"]
-        print(f"Loaded last prices for {len(last_price_state)} market(s): {last_price_state}")
-    except Exception as e:
-        print(f"No existing silver/polymarket_events table yet, starting fresh: {e}")
+    clean, conflicts = clean_batch(batch_df)
+    clean = clean.cache()
+    stats = {"clean_rows": clean.count(), "conflicting_keys_in_batch": conflicts.count()}
 
-load_last_prices()
+    if not DeltaTable.isDeltaTable(spark, target_path):
+        clean.limit(0).write.format("delta").save(target_path)
+    target = DeltaTable.forPath(spark, target_path)
 
-def process_poly_batch(batch_df, batch_id):
-    if batch_df.isEmpty():
-        return
-    rows = batch_df.orderBy("event_time").collect()
-    out_rows = []
-    for r in rows:
-        market_id = r["market_id"]
-        yes_price = r["yes_price"]
-        prev_price = last_price_state.get(market_id)
-        if prev_price is not None:
-            price_change = round(yes_price - prev_price, 4)
-            price_change_pct = round((yes_price - prev_price) / prev_price * 100, 2) if prev_price != 0 else None
-            price_direction = "UP" if price_change > 0 else "DOWN" if price_change < 0 else "FLAT"
-            out_rows.append((r["event_time"], market_id, yes_price, prev_price,
-                              price_change, price_change_pct, price_direction))
-        last_price_state[market_id] = yes_price
-    if not out_rows:
-        return
-    out_df = spark.createDataFrame(out_rows, schema=poly_silver_schema)
-    out_df.write.format("delta").mode("append").save(SILVER_POLY)
-    print(f"[poly batch {batch_id}] appended {out_df.count()} silver row(s)")
+    bounds = clean.agg(F.min("event_time").alias("lo"), F.max("event_time").alias("hi")).first()
+    if bounds["lo"] is not None:
+        existing = target.toDF().where(F.col("event_time").between(bounds["lo"], bounds["hi"]))
+        stats["conflicting_keys_with_silver"] = (
+            clean.alias("s").join(existing.alias("t"), KEY).where(F.col("s.yes_price") != F.col("t.yes_price")).count()
+        )
+    else:
+        stats["conflicting_keys_with_silver"] = 0
 
-poly_bronze_stream = spark.readStream.format("delta").load(BRONZE_POLY)
+    (target.alias("t")
+     .merge(clean.alias("s"), " AND ".join(f"t.{c} = s.{c}" for c in KEY))
+     .whenNotMatchedInsertAll()
+     .execute())
+    clean.unpersist()
+    return stats
 
-poly_query = poly_bronze_stream.writeStream \
-    .foreachBatch(process_poly_batch) \
-    .option("checkpointLocation", CHECKPOINT_POLY) \
-    .trigger(processingTime="30 seconds") \
-    .start()
 
-print("Silver streaming started: bronze -> silver, continuous.")
-poly_query.awaitTermination()
+def build_session():
+    from pyspark.sql import SparkSession
+
+    from delta_settings import session_defaults
+
+    builder = SparkSession.builder \
+        .appName("SilverStream") \
+        .config("spark.jars.packages",
+                "io.delta:delta-spark_2.12:3.2.0,"
+                "org.apache.hadoop:hadoop-aws:3.3.4,"
+                "com.amazonaws:aws-java-sdk-bundle:1.12.262") \
+        .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension") \
+        .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog") \
+        .config("spark.sql.session.timeZone", "UTC") \
+        .config("spark.hadoop.fs.s3a.endpoint", f"s3.{os.environ['AWS_REGION']}.amazonaws.com") \
+        .config("spark.hadoop.fs.s3a.access.key", os.environ["AWS_ACCESS_KEY"]) \
+        .config("spark.hadoop.fs.s3a.secret.key", os.environ["AWS_SECRET_KEY"]) \
+        .config("spark.hadoop.fs.s3a.impl", "org.apache.hadoop.fs.s3a.S3AFileSystem") \
+        .config("spark.hadoop.fs.s3a.aws.credentials.provider",
+                "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider")
+    for key, value in session_defaults().items():
+        builder = builder.config(key, value)
+    return builder.getOrCreate()
+
+
+def main():
+    from delta_settings import TRIGGER, apply_table_properties
+
+    bucket = os.environ["AWS_BUCKET"]
+    bronze = f"s3a://{bucket}/bronze/polymarket_events"
+    silver = f"s3a://{bucket}/silver/polymarket_events_v2"
+    checkpoint = f"s3a://{bucket}/checkpoints/silver_polymarket_events_v2"
+
+    spark = build_session()
+    spark.sparkContext.setLogLevel("WARN")
+    apply_table_properties(spark, silver)
+
+    def process(batch_df, batch_id):
+        stats = merge_batch(spark, batch_df, silver)
+        print(f"[silver batch {batch_id}] {stats}")
+
+    query = spark.readStream.format("delta").load(bronze).writeStream \
+        .foreachBatch(process) \
+        .option("checkpointLocation", checkpoint) \
+        .trigger(processingTime=TRIGGER) \
+        .start()
+    print(f"Silver streaming started: bronze -> {silver}, trigger {TRIGGER}.")
+    query.awaitTermination()
+
+
+if __name__ == "__main__":
+    main()

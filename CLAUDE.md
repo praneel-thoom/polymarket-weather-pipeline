@@ -4,12 +4,14 @@ Tests whether Polymarket hurricane-market odds move before or after weather and 
 
 ## Architecture
 
-- **Market data, live path (paused):** `src/poll_polymarket.py` → Kafka topic `polymarket_events` → `src/spark_stream.py` → Delta bronze on S3 → `src/silver_transform.py` → silver (price changes) → `src/gold_transform.py` → gold (moves over 5%). Polymarket only; there is no streaming weather path.
+- **Market data, live path (paused):** `src/poll_polymarket.py` → Kafka topic `polymarket_events` → `src/spark_stream.py` → Delta bronze on S3 → `src/silver_transform.py` → `silver/polymarket_events_v2` (cleaned rows only, insert-only MERGE on `event_time` plus `market_id`, safe to retry). Price changes and moves are computed in dbt; there is no Spark gold job. Both streams use a 10-minute trigger and the table settings in `src/delta_settings.py` (auto-compaction, 7-day log retention). Polymarket only; there is no streaming weather path.
 - **Weather, batch only:** `src/backfill_weather.py` fetches hourly modelled historical conditions from the Open-Meteo archive (m/s, `pressure_msl`) into `data/raw/`.
 - **Market history, batch:** `src/backfill_polymarket.py` calls the v2 `prices-history` endpoint and writes to `data/raw/`. There is no bronze loader yet.
 - **Modelling:** dbt with DuckDB in `weather_markets/`. Staging reads `data/raw/bronze_polymarket_events.parquet` (deduplicated, up to Aug 17, change left null when the previous price is over 65 minutes old, because hourly backfill ticks jitter by a few seconds) and `data/raw/weather_open_meteo.parquet`. Marts are hourly and written as parquet to `data/marts/` (external materialization); `window_epoch` floors timestamps.
 - **Serving:** `src/dashboard.py` (Streamlit) reads `data/marts/*.parquet`. Streamlit Cloud installs `src/requirements.txt`.
-- **Checks:** `src/quality_checks.py` (duplicate keys, wind-unit batches), tested in `tests/`.
+- **Checks:** `src/quality_checks.py` (duplicate keys, wind-unit batches), tested in `tests/`. `backfill_weather.py` fails on wrong reported units and only warns on a suspect wind median.
+- **CI:** `.github/workflows/ci.yml` runs `make setup build test` and compares the rebuilt marts with the committed ones by content (`scripts/compare_marts.py`), and runs `tests/test_silver_spark.py` with Java 17 and `requirements-streaming.txt` (`REQUIRE_SPARK=1`, so it cannot skip there).
+- **Small files:** `scripts/simulate_small_files.py` measures Delta file and checkpoint growth locally (Java 17, PySpark, delta-spark; no AWS).
 
 ### Data in the repo
 - `data/raw/`: full Polymarket bronze history, and Open-Meteo weather from May 23 to Aug 17 2026.
@@ -32,7 +34,7 @@ The backfill scripts refuse to overwrite existing files. Fine-grained Polymarket
 ## Rules
 
 - One phase per branch.
-- Run `make test` (ruff, pytest, dbt tests) before every commit.
+- Run `make test` (ruff, pytest, dbt tests) before every commit. If the models change, run `make build` and commit `data/marts`, or CI fails.
 - Never commit secrets.
 - Never claim something in the README that the code does not do.
 - Never read a Delta folder with a parquet wildcard. Use DuckDB's `delta_scan`. A wildcard also reads files that OPTIMIZE replaced, and `**/*.parquet` reads `_delta_log` checkpoints too: that is where the 95.9 million-row null row came from.

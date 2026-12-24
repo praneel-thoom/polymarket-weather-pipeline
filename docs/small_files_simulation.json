@@ -1,0 +1,310 @@
+{
+  "poll_seconds": 30,
+  "days": 1,
+  "spark": "3.5.3",
+  "scenarios": {
+    "baseline": {
+      "rows_per_commit": 1,
+      "autocompact": false,
+      "snapshots": [
+        {
+          "version": 720,
+          "data_files_on_disk": 720,
+          "live_files": 720,
+          "delta_log_files": 794,
+          "delta_log_bytes": 4297516,
+          "commit_json_files": 721,
+          "checkpoint_files": 72,
+          "checkpoint_bytes": 3514937,
+          "operations": {
+            "WRITE": 720,
+            "CREATE TABLE": 1
+          },
+          "rows": 720,
+          "simulated_hours": 6.0,
+          "seconds": 174.0
+        },
+        {
+          "version": 1440,
+          "data_files_on_disk": 1440,
+          "live_files": 1440,
+          "delta_log_files": 1586,
+          "delta_log_bytes": 12841801,
+          "commit_json_files": 1441,
+          "checkpoint_files": 144,
+          "checkpoint_bytes": 11282104,
+          "operations": {
+            "WRITE": 1440,
+            "CREATE TABLE": 1
+          },
+          "rows": 1440,
+          "simulated_hours": 12.0,
+          "seconds": 351.5
+        },
+        {
+          "version": 2160,
+          "data_files_on_disk": 2160,
+          "live_files": 2160,
+          "delta_log_files": 2378,
+          "delta_log_bytes": 25696694,
+          "commit_json_files": 2161,
+          "checkpoint_files": 216,
+          "checkpoint_bytes": 23359603,
+          "operations": {
+            "WRITE": 2160,
+            "CREATE TABLE": 1
+          },
+          "rows": 2160,
+          "simulated_hours": 18.0,
+          "seconds": 541.5
+        },
+        {
+          "version": 2880,
+          "data_files_on_disk": 2880,
+          "live_files": 2880,
+          "delta_log_files": 3170,
+          "delta_log_bytes": 42864676,
+          "commit_json_files": 2881,
+          "checkpoint_files": 288,
+          "checkpoint_bytes": 39750191,
+          "operations": {
+            "WRITE": 2880,
+            "CREATE TABLE": 1
+          },
+          "rows": 2880,
+          "simulated_hours": 24.0,
+          "seconds": 738.1
+        }
+      ]
+    },
+    "trigger_10min": {
+      "rows_per_commit": 20,
+      "autocompact": false,
+      "snapshots": [
+        {
+          "version": 36,
+          "data_files_on_disk": 36,
+          "live_files": 36,
+          "delta_log_files": 41,
+          "delta_log_bytes": 104467,
+          "commit_json_files": 37,
+          "checkpoint_files": 3,
+          "checkpoint_bytes": 59621,
+          "operations": {
+            "WRITE": 36,
+            "CREATE TABLE": 1
+          },
+          "rows": 720,
+          "simulated_hours": 6.0,
+          "seconds": 8.3
+        },
+        {
+          "version": 72,
+          "data_files_on_disk": 72,
+          "live_files": 72,
+          "delta_log_files": 81,
+          "delta_log_bytes": 235230,
+          "commit_json_files": 73,
+          "checkpoint_files": 7,
+          "checkpoint_bytes": 151540,
+          "operations": {
+            "WRITE": 72,
+            "CREATE TABLE": 1
+          },
+          "rows": 1440,
+          "simulated_hours": 12.0,
+          "seconds": 16.2
+        },
+        {
+          "version": 108,
+          "data_files_on_disk": 108,
+          "live_files": 108,
+          "delta_log_files": 120,
+          "delta_log_bytes": 352825,
+          "commit_json_files": 109,
+          "checkpoint_files": 10,
+          "checkpoint_bytes": 230280,
+          "operations": {
+            "WRITE": 108,
+            "CREATE TABLE": 1
+          },
+          "rows": 2160,
+          "simulated_hours": 18.0,
+          "seconds": 23.5
+        },
+        {
+          "version": 144,
+          "data_files_on_disk": 144,
+          "live_files": 144,
+          "delta_log_files": 160,
+          "delta_log_bytes": 508426,
+          "commit_json_files": 145,
+          "checkpoint_files": 14,
+          "checkpoint_bytes": 347001,
+          "operations": {
+            "WRITE": 144,
+            "CREATE TABLE": 1
+          },
+          "rows": 2880,
+          "simulated_hours": 24.0,
+          "seconds": 31.4
+        }
+      ]
+    },
+    "autocompact": {
+      "rows_per_commit": 1,
+      "autocompact": true,
+      "snapshots": [
+        {
+          "version": 734,
+          "data_files_on_disk": 734,
+          "live_files": 34,
+          "delta_log_files": 809,
+          "delta_log_bytes": 3647757,
+          "commit_json_files": 735,
+          "checkpoint_files": 73,
+          "checkpoint_bytes": 2684004,
+          "operations": {
+            "WRITE": 720,
+            "OPTIMIZE": 14,
+            "CREATE TABLE": 1
+          },
+          "rows": 720,
+          "simulated_hours": 6.0,
+          "seconds": 166.9
+        },
+        {
+          "version": 1469,
+          "data_files_on_disk": 1469,
+          "live_files": 19,
+          "delta_log_files": 1617,
+          "delta_log_bytes": 9469994,
+          "commit_json_files": 1470,
+          "checkpoint_files": 146,
+          "checkpoint_bytes": 7534859,
+          "operations": {
+            "WRITE": 1440,
+            "OPTIMIZE": 29,
+            "CREATE TABLE": 1
+          },
+          "rows": 1440,
+          "simulated_hours": 12.0,
+          "seconds": 343.6
+        },
+        {
+          "version": 2204,
+          "data_files_on_disk": 2204,
+          "live_files": 4,
+          "delta_log_files": 2426,
+          "delta_log_bytes": 17496688,
+          "commit_json_files": 2205,
+          "checkpoint_files": 220,
+          "checkpoint_bytes": 14589893,
+          "operations": {
+            "WRITE": 2160,
+            "OPTIMIZE": 44,
+            "CREATE TABLE": 1
+          },
+          "rows": 2160,
+          "simulated_hours": 18.0,
+          "seconds": 531.4
+        },
+        {
+          "version": 2938,
+          "data_files_on_disk": 2938,
+          "live_files": 38,
+          "delta_log_files": 3233,
+          "delta_log_bytes": 27503671,
+          "commit_json_files": 2939,
+          "checkpoint_files": 293,
+          "checkpoint_bytes": 23638168,
+          "operations": {
+            "WRITE": 2880,
+            "OPTIMIZE": 58,
+            "CREATE TABLE": 1
+          },
+          "rows": 2880,
+          "simulated_hours": 24.0,
+          "seconds": 735.9
+        }
+      ]
+    },
+    "trigger_and_autocompact": {
+      "rows_per_commit": 20,
+      "autocompact": true,
+      "snapshots": [
+        {
+          "version": 36,
+          "data_files_on_disk": 36,
+          "live_files": 36,
+          "delta_log_files": 41,
+          "delta_log_bytes": 104537,
+          "commit_json_files": 37,
+          "checkpoint_files": 3,
+          "checkpoint_bytes": 59693,
+          "operations": {
+            "WRITE": 36,
+            "CREATE TABLE": 1
+          },
+          "rows": 720,
+          "simulated_hours": 6.0,
+          "seconds": 8.3
+        },
+        {
+          "version": 73,
+          "data_files_on_disk": 73,
+          "live_files": 23,
+          "delta_log_files": 82,
+          "delta_log_bytes": 245993,
+          "commit_json_files": 74,
+          "checkpoint_files": 7,
+          "checkpoint_bytes": 149310,
+          "operations": {
+            "WRITE": 72,
+            "OPTIMIZE": 1,
+            "CREATE TABLE": 1
+          },
+          "rows": 1440,
+          "simulated_hours": 12.0,
+          "seconds": 17.3
+        },
+        {
+          "version": 110,
+          "data_files_on_disk": 110,
+          "live_files": 10,
+          "delta_log_files": 123,
+          "delta_log_bytes": 398515,
+          "commit_json_files": 111,
+          "checkpoint_files": 11,
+          "checkpoint_bytes": 249978,
+          "operations": {
+            "WRITE": 108,
+            "OPTIMIZE": 2,
+            "CREATE TABLE": 1
+          },
+          "rows": 2160,
+          "simulated_hours": 18.0,
+          "seconds": 26.3
+        },
+        {
+          "version": 146,
+          "data_files_on_disk": 146,
+          "live_files": 46,
+          "delta_log_files": 162,
+          "delta_log_bytes": 518158,
+          "commit_json_files": 147,
+          "checkpoint_files": 14,
+          "checkpoint_bytes": 330741,
+          "operations": {
+            "WRITE": 144,
+            "OPTIMIZE": 2,
+            "CREATE TABLE": 1
+          },
+          "rows": 2880,
+          "simulated_hours": 24.0,
+          "seconds": 34.2
+        }
+      ]
+    }
+  }
+}

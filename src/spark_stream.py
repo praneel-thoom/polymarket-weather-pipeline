@@ -4,6 +4,8 @@ from pyspark.sql import SparkSession
 from pyspark.sql.functions import col, from_json, to_timestamp
 from pyspark.sql.types import DoubleType, StringType, StructField, StructType
 
+from delta_settings import TRIGGER, apply_table_properties, session_defaults
+
 polymarket_schema = StructType([
     StructField("ts", StringType()),
     StructField("market_id", StringType()),
@@ -11,7 +13,7 @@ polymarket_schema = StructType([
     StructField("yes_price", DoubleType())
 ])
 
-spark = SparkSession.builder \
+builder = SparkSession.builder \
     .appName("PolymarketWeatherStream") \
     .config("spark.jars.packages",
             "org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.3,"
@@ -24,10 +26,14 @@ spark = SparkSession.builder \
     .config("spark.hadoop.fs.s3a.access.key", os.environ["AWS_ACCESS_KEY"]) \
     .config("spark.hadoop.fs.s3a.secret.key", os.environ["AWS_SECRET_KEY"]) \
     .config("spark.hadoop.fs.s3a.impl", "org.apache.hadoop.fs.s3a.S3AFileSystem") \
-    .config("spark.hadoop.fs.s3a.aws.credentials.provider", "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider") \
-    .getOrCreate()
+    .config("spark.hadoop.fs.s3a.aws.credentials.provider", "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider")
+for key, value in session_defaults().items():
+    builder = builder.config(key, value)
+spark = builder.getOrCreate()
 
 spark.sparkContext.setLogLevel("WARN")
+bronze_path = f"s3a://{os.environ['AWS_BUCKET']}/bronze/polymarket_events"
+apply_table_properties(spark, bronze_path)
 
 polymarket_raw = spark.readStream \
     .format("kafka") \
@@ -45,7 +51,8 @@ polymarket_query = polymarket_df.writeStream \
     .format("delta") \
     .outputMode("append") \
     .option("checkpointLocation", f"s3a://{os.environ['AWS_BUCKET']}/checkpoints/bronze_polymarket_events") \
-    .start(f"s3a://{os.environ['AWS_BUCKET']}/bronze/polymarket_events")
+    .trigger(processingTime=TRIGGER) \
+    .start(bronze_path)
 
-print("Spark streaming started. Writing to AWS S3...")
+print(f"Spark streaming started: Kafka -> {bronze_path}, trigger {TRIGGER}.")
 polymarket_query.awaitTermination()
