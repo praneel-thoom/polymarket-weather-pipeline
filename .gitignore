@@ -12,3 +12,7 @@ weather_markets/dbt_packages/
 weather_markets/logs/
 .streamlit/secrets.toml
 venv/
+
+.DS_Store
+data/silver/
+polymarket-local-backup/
