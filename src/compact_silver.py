@@ -21,12 +21,13 @@ spark = SparkSession.builder \
 
 spark.sparkContext.setLogLevel("WARN")
 
-for table in ["polymarket_events"]:
-    path = f"s3a://{BUCKET}/silver/{table}"
+# Auto-compaction (delta_settings.TABLE_PROPERTIES) merges small files as they are written; this script is
+# for an occasional full OPTIMIZE. VACUUM keeps the 7-day default and the safety check stays on, so a
+# stream that falls behind can still read files it has not processed yet.
+for path in [f"s3a://{BUCKET}/bronze/polymarket_events", f"s3a://{BUCKET}/silver/polymarket_events_v2"]:
     print(f"Compacting {path} ...")
     spark.sql(f"OPTIMIZE delta.`{path}`")
-    spark.conf.set("spark.databricks.delta.retentionDurationCheck.enabled", "false")
-    spark.sql(f"VACUUM delta.`{path}` RETAIN 1 HOURS")
+    spark.sql(f"VACUUM delta.`{path}`")
     print(f"Done: {path}")
 
 spark.stop()

@@ -1,5 +1,6 @@
-# Kafka producer and Spark jobs (needs Java 17 and AWS credentials).
+# Kafka producer and Spark jobs (needs Java 17 and, for the live jobs, AWS credentials).
 pyspark==3.5.3
+delta-spark==3.2.0
 kafka-python
 boto3
 requests

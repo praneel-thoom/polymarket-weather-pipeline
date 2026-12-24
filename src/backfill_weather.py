@@ -14,6 +14,8 @@ from datetime import date, datetime, timezone
 import pandas as pd
 import requests
 
+from quality_checks import wind_unit_suspect
+
 ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
 
 LOCATIONS = {
@@ -75,6 +77,20 @@ def to_frame(payload, location_id, fetched_at):
     return frame[COLUMNS]
 
 
+def warn_if_wind_suspect(frame):
+    """Warn, without stopping, when a city's median wind looks too high for m/s.
+
+    The hard protection is check_units: Open-Meteo must report m/s. This is a second look at the values,
+    and a warning only, because a hurricane can make a real m/s median high.
+    """
+    flags = wind_unit_suspect(frame, "wind_speed_ms", "location_id")
+    suspect = flags[flags["suspect"]]
+    for row in suspect.itertuples():
+        print(f"WARNING: {row.location_id} median wind {row.median:.1f} m/s over {row.rows} rows is unusually high; "
+              "check the units before using this file")
+    return suspect["location_id"].tolist()
+
+
 def write(frame, out):
     """Write parquet or jsonl, refusing to replace an existing file."""
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
@@ -112,6 +128,7 @@ def main(argv=None):
         print(f"{location_id}: {len(frame)} hourly rows")
         frames.append(frame)
     result = pd.concat(frames, ignore_index=True).sort_values(["event_time", "location_id"])
+    warn_if_wind_suspect(result)
     write(result, args.out)
     print(f"Wrote {len(result)} rows to {args.out}")
 

@@ -21,3 +21,52 @@ models:
               arguments:
                 min_value: 0
                 max_value: 1
+      - name: event_time
+        data_tests:
+          - not_null
+      - name: market_id
+        data_tests:
+          - not_null
+
+  - name: stg_weather_forecasts
+    description: Hourly Open-Meteo modelled historical conditions for Miami, New Orleans and Houston.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [event_time, location_id]
+    columns:
+      - name: event_time
+        data_tests:
+          - not_null
+      - name: location_id
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["miami", "new_orleans", "houston"]
+      - name: wind_speed_ms
+        data_tests:
+          - not_null
+          - between:
+              arguments:
+                min_value: 0
+                max_value: 60
+      - name: pressure_msl_hpa
+        data_tests:
+          - not_null
+          - between:
+              arguments:
+                min_value: 870
+                max_value: 1085
+      - name: relative_humidity_pct
+        data_tests:
+          - between:
+              arguments:
+                min_value: 0
+                max_value: 100
+      - name: temperature_c
+        data_tests:
+          - between:
+              arguments:
+                min_value: -10
+                max_value: 50

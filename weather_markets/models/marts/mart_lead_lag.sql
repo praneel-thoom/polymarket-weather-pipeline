@@ -1,7 +1,8 @@
 {{ config(materialized='external', location='../data/marts/mart_lead_lag.parquet') }}
 
 -- Hourly market prices joined to hourly modelled weather for each city. Weather is hourly,
--- so the windows are hourly too; nothing is interpolated.
+-- so the windows are hourly too; nothing is interpolated. Averages are rounded so that a rebuild gives
+-- the same values whatever order the threads add them up in.
 with polymarket as (
     select
         market_id,
@@ -26,8 +27,8 @@ poly_agg as (
     select
         window_ts,
         market_id,
-        avg(yes_price) as avg_yes_price,
-        avg(price_change_pct) as avg_price_change_pct,
+        round(avg(yes_price), 6) as avg_yes_price,
+        round(avg(price_change_pct), 6) as avg_price_change_pct,
         count(*) as tick_count
     from polymarket
     group by window_ts, market_id
@@ -37,10 +38,10 @@ weather_agg as (
     select
         window_ts,
         location_id,
-        avg(wind_speed_ms) as wind_speed_ms,
-        avg(pressure_msl_hpa) as pressure_msl_hpa,
-        avg(relative_humidity_pct) as relative_humidity_pct,
-        avg(temperature_c) as temperature_c,
+        round(avg(wind_speed_ms), 2) as wind_speed_ms,
+        round(avg(pressure_msl_hpa), 2) as pressure_msl_hpa,
+        round(avg(relative_humidity_pct), 1) as relative_humidity_pct,
+        round(avg(temperature_c), 2) as temperature_c,
         count(*) as weather_rows
     from weather
     group by window_ts, location_id

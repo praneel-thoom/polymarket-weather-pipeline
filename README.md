@@ -42,8 +42,7 @@ flowchart LR
 
     subgraph S5["5. DELTA LAKE MEDALLION (S3, paused)"]
         B[("Bronze<br/>raw Polymarket events")]
-        S[("Silver<br/>silver_transform.py<br/>price change")]
-        G[("Gold<br/>gold_transform.py<br/>significant moves")]
+        S[("Silver<br/>silver_transform.py<br/>cleaned rows, insert-only MERGE")]
     end
 
     subgraph S6["6. LOCAL FILES (in the repo)"]
@@ -52,7 +51,7 @@ flowchart LR
 
     subgraph S7["7. TRANSFORMATION (dbt + DuckDB)"]
         ST["Staging views"]
-        MA["Marts<br/>data/marts/*.parquet"]
+        MA["Marts (gold)<br/>data/marts/*.parquet"]
     end
 
     subgraph S8["8. SERVING"]
@@ -64,7 +63,6 @@ flowchart LR
     K ==> SS
     SS ==> B
     B ==> S
-    S ==> G
     B -. exported copy .-> RAW
 
     PH -.-> BP
@@ -95,9 +93,9 @@ The live path (solid arrows on the left) streamed Polymarket prices into Delta L
 
 | Layer | Contents | Script |
 | - | - | - |
-| **Bronze** | Raw Polymarket events from Kafka, written to Delta Lake on S3 as-is | `spark_stream.py` |
-| **Silver** | Polymarket price change, percent change, and direction | `silver_transform.py` |
-| **Gold** | Price moves of more than 5% | `gold_transform.py` |
+| **Bronze** | Raw Polymarket events from Kafka, written to Delta Lake on S3 as-is, every 10 minutes | `spark_stream.py` |
+| **Silver** | Cleaned `event_time`, `market_id` and `yes_price`: nulls and duplicates dropped, keys with conflicting prices left out, written with an insert-only MERGE so a retried batch adds nothing | `silver_transform.py` |
+| **Gold** | The dbt marts. Price changes and moves over 5% are computed in dbt, not Spark | `weather_markets/` |
 
 ***
 
@@ -138,16 +136,32 @@ flowchart LR
 | `mart_lead_lag` | Mart | Hourly windows: average market price joined to each city's weather |
 | `mart_signal_accuracy` | Mart | Count and size of price moves over 5%, by direction |
 
-dbt tests check that each price is unique per timestamp and market, that prices lie between 0 and 1, that no change compares against a price more than 65 minutes old, that window assignment floors rather than rounds, and that each mart window holds exactly one weather row per city.
+dbt tests check that each price is unique per timestamp and market, that keys are never null, that prices lie between 0 and 1, that weather is unique per hour and city with plausible wind (0 to 60 m/s), pressure (870 to 1,085 hPa), humidity and temperature, that no change compares against a price more than 65 minutes old, that window assignment floors rather than rounds, and that each mart window holds exactly one weather row per city.
 
 ***
 
 ## Engineering Notes
 
 - **Checkpointed recovery.** The streaming queries write checkpoints to S3, so a restarted job resumes from its last committed offset.
-- **Compaction.** `compact_silver.py` runs OPTIMIZE and VACUUM on the silver table. Nothing in the repository schedules it, and it currently keeps only one hour of history.
+- **Retry-safe silver.** Each silver batch is written with an insert-only Delta MERGE on `event_time` plus `market_id`, so a retried or replayed batch inserts nothing. A Spark test runs the same batch twice, with a duplicate row and a conflicting key, and checks the row count does not change.
+- **Compaction.** The bronze and silver tables use Delta auto-compaction, so small files are merged as they are written, without a scheduler. `compact_silver.py` runs a full OPTIMIZE and a VACUUM with the 7-day default retention and the safety check on.
+- **Small files and checkpoint growth.** The live run committed every 30 to 60 seconds, about 45,000 commits per Polymarket table in 16 days, and every tenth commit wrote a checkpoint listing every live file. In the backup, the bronze Polymarket table holds 0.11 GB of data but 10.25 GB of checkpoints (4,471 of them), and about 98% of the 19 GB backup is checkpoints. Both streams now use a 10-minute trigger and Delta auto-compaction (`src/delta_settings.py`).
+
+  **Local simulation, not production.** `scripts/simulate_small_files.py` replays one day of polling (one row every 30 seconds, 2,880 rows) into a local Delta table with Spark 3.5.3 and Delta 3.2.0, measured after 24 simulated hours (raw results, including 6, 12 and 18 hours: `docs/small_files_simulation.json`):
+
+  | Scenario | Commits | Live data files | `_delta_log` size | Checkpoint files | Checkpoint size |
+  | - | - | - | - | - | - |
+  | Before: commit every poll | 2,880 | 2,880 | 42.86 MB | 288 | 39.75 MB |
+  | 10-minute trigger only | 144 | 144 | 0.51 MB | 14 | 0.35 MB |
+  | Auto-compaction only | 2,938 | 38 | 27.50 MB | 293 | 23.64 MB |
+  | After: both | 146 | 46 | 0.52 MB | 14 | 0.33 MB |
+
+  - *Trigger change alone:* 20 times fewer commits, 20 times fewer data files, and a `_delta_log` about 84 times smaller (0.51 MB against 42.86 MB), because checkpoint cost grows with both the number of commits and the number of files each checkpoint lists.
+  - *Auto-compaction alone:* live data files fall from 2,880 to 38 and checkpoints shrink by about 40%, but commits rise slightly (58 OPTIMIZE commits). The replaced files stay on disk until VACUUM, and their removal records stay in checkpoints for Delta's 7-day retention, so checkpoints still grow within the day.
+  - *Both together:* in one day the result is almost the same as the trigger alone (46 live files rather than 144). The difference grows with time: without compaction, live files grow by 144 a day, while compaction keeps them bounded.
+  - Not exercised: shorter log retention (7 days instead of 30) only removes log files older than the retention period, which a one-day simulation does not reach. Each commit is a direct append rather than a streaming micro-batch, and the files are on local disk rather than S3.
 - **Backfill path.** The backfill scripts take date arguments and write new files to `data/raw`. They never overwrite an existing file, because fine-grained Polymarket history only reaches back about 90 days. The weather script fails if Open-Meteo reports units other than m/s and hPa.
-- **Tests.** `make test` runs ruff, pytest, and the dbt tests.
+- **Tests and CI.** `make test` runs ruff, pytest, and the dbt tests. GitHub Actions runs `make setup build test` on every pull request, checks that the committed marts match a rebuild (by content, with DuckDB), and runs the Spark silver test with Java 17.
 
 ***
 
@@ -209,9 +223,8 @@ python -u src/poll_polymarket.py >> logs/polymarket.log 2>&1 &
 export JAVA_HOME=$(/usr/libexec/java_home -v 17)
 python src/spark_stream.py
 
-# Silver and gold on S3
+# Silver on S3 (gold is the dbt marts: make build)
 python src/silver_transform.py
-python src/gold_transform.py
 ```
 
 **Fetch history** (each script writes a new file and refuses to overwrite an existing one):
@@ -241,9 +254,9 @@ python src/backfill_polymarket.py --start 2026-12-21 --end 2026-12-22   # defaul
 src/
 ├── poll_polymarket.py       Polymarket CLOB producer
 ├── spark_stream.py          Spark Structured Streaming job (Kafka to bronze)
-├── silver_transform.py      Silver layer: price changes
-├── gold_transform.py        Gold layer: moves over 5%
-├── compact_silver.py        OPTIMIZE and VACUUM for silver (not scheduled)
+├── silver_transform.py      Silver layer: cleaned rows, retry-safe MERGE
+├── delta_settings.py        Trigger and Delta table settings for both streams
+├── compact_silver.py        Full OPTIMIZE and 7-day VACUUM for bronze and silver
 ├── backfill_polymarket.py   Polymarket price history (v2 endpoint) to data/raw
 ├── backfill_weather.py      Open-Meteo hourly modelled conditions to data/raw
 ├── quality_checks.py        Duplicate-key and wind-unit checks
@@ -262,7 +275,9 @@ data/
 └── reference/               Markets, 30-minute prices, NHC outlooks and advisories
 
 tests/                       pytest tests and fixtures
-scripts/                     Sample and export scripts for the Delta backup
+scripts/                     Sample and export scripts, mart comparison, small-files simulation
+docs/                        Small-files simulation results
+.github/workflows/ci.yml     CI: make setup build test, mart comparison, Spark test
 Makefile                     setup, build, test, dashboard
 docker-compose.yml           Kafka and Zookeeper
 ```
@@ -278,7 +293,7 @@ docker-compose.yml           Kafka and Zookeeper
 | Stream processing | Spark Structured Streaming |
 | Storage | Delta Lake medallion on AWS S3 (paused); parquet files in the repo |
 | Transformation | dbt with DuckDB adapter |
-| Testing | pytest, ruff, dbt tests |
+| Testing | pytest, ruff, dbt tests, GitHub Actions |
 | Dashboard | Streamlit Community Cloud |
 | Data sources | Polymarket CLOB and data APIs, Open-Meteo |
 
