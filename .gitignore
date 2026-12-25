@@ -26,3 +26,8 @@ data/mart_*.csv
 weather_markets/*.duckdb
 weather_markets/*.duckdb.wal
 weather_markets/.user.yml
+
+# Polymarket trades: fetched by src/backfill_trades.py, not committed (only aggregated results are)
+data/reference/trades.parquet
+data/reference/trades.parquet.tmp
+data/reference/*.parts/

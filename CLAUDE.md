@@ -8,6 +8,7 @@ Tests whether Polymarket hurricane-market odds move before or after weather and 
 - **Weather, batch only:** `src/backfill_weather.py` fetches hourly modelled historical conditions from the Open-Meteo archive (m/s, `pressure_msl`) into `data/raw/`.
 - **Market history, batch:** `src/backfill_polymarket.py` calls the v2 `prices-history` endpoint and writes to `data/raw/`. There is no bronze loader yet.
 - **Modelling:** dbt with DuckDB in `weather_markets/`. Staging reads `data/raw/bronze_polymarket_events.parquet` (deduplicated, up to Aug 17, change left null when the previous price is over 65 minutes old, because hourly backfill ticks jitter by a few seconds) and `data/raw/weather_open_meteo.parquet`. Marts are hourly and written as parquet to `data/marts/` (external materialization); `window_epoch` floors timestamps.
+- **NHC and trades, batch (Phase 4):** `src/backfill_nhc.py` (Iowa State archive, resumable chunks), `src/find_storm_markets.py` (2025 markets), `src/backfill_trades.py` (no trader-identifying fields). `src/nhc_text.py` parses issue times from WMO headers; never use the synoptic-hour times in `nhc_outlooks_2026.csv` for lead/lag.
 - **Serving:** `src/dashboard.py` (Streamlit) reads `data/marts/*.parquet`. Streamlit Cloud installs `src/requirements.txt`.
 - **Checks:** `src/quality_checks.py` (duplicate keys, wind-unit batches), tested in `tests/`. `backfill_weather.py` fails on wrong reported units and only warns on a suspect wind median.
 - **CI:** `.github/workflows/ci.yml` runs `make setup build test` and compares the rebuilt marts with the committed ones by content (`scripts/compare_marts.py`), and runs `tests/test_silver_spark.py` with Java 17 and `requirements-streaming.txt` (`REQUIRE_SPARK=1`, so it cannot skip there).
@@ -16,7 +17,8 @@ Tests whether Polymarket hurricane-market odds move before or after weather and 
 ### Data in the repo
 - `data/raw/`: full Polymarket bronze history, and Open-Meteo weather from May 23 to Aug 17 2026.
 - `data/sample/`: small Polymarket bronze and silver samples that keep their real defects; `manifest.json` lists the defect counts. Rebuild with `scripts/make_sample.py`.
-- `data/reference/`: markets, 30-minute prices, NHC outlooks and advisories.
+- `data/reference/`: markets (2026, and 2025 in `markets_2025.csv`), 30-minute prices, NHC outlooks and advisories (`nhc_raw_2025.json`, `nhc_raw_2026.json`). `trades.parquet` is gitignored: commit only aggregated results.
+- `analysis/`: `METHOD.md` (pre-registered Phase 4 method) and `market_rules.csv` (from `scripts/make_market_rules.py`).
 - `data/marts/`: mart parquet files the dashboard serves, rebuilt by `make build`. Commit them when the models change.
 - `tests/fixtures/weather_bad_rows.csv`: made-up rows for the km/h and duplicate-row bugs.
 
@@ -27,6 +29,8 @@ make setup build test dashboard   # venv, dbt build, ruff + pytest + dbt test, S
 pip install -r requirements-streaming.txt   # only for the Kafka/Spark jobs (Java 17)
 python src/backfill_weather.py --start 2026-05-23 --end 2026-08-17 --out data/raw/weather_open_meteo.parquet
 python src/backfill_polymarket.py --start 2026-12-21 --end 2026-12-22 [--token-id ... --market-id ...]
+python src/backfill_nhc.py --start 2025-05-15 --end 2025-12-15 --out data/reference/nhc_raw_2025.json
+python src/backfill_trades.py --markets data/reference/markets.csv data/reference/markets_2025.csv --out data/reference/trades.parquet
 ```
 
 The backfill scripts refuse to overwrite existing files. Fine-grained Polymarket history only reaches back about 90 days.
