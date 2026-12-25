@@ -1,0 +1,38 @@
+version: 2
+
+# Live data downloaded by src/live_freshness.py into data/live/current/ (gitignored).
+# Only the freshness workflow uses these sources: `dbt source freshness --select source:live`.
+# The limits must match LIMITS in src/live_freshness.py (tests/test_live.py checks this).
+sources:
+  - name: live
+    description: Live Polymarket and Open-Meteo data from the scheduled GitHub Actions collector.
+    config:
+      loaded_at_field: ingested_utc
+    meta:
+      external_location: "read_parquet('{{ env_var('LIVE_DIR', '../data/live/current') }}/{name}.parquet')"
+    tables:
+      - name: runs
+        config:
+          freshness:
+            warn_after: {count: 2, period: hour}
+            error_after: {count: 4, period: hour}
+      - name: quotes
+        config:
+          freshness:
+            warn_after: {count: 2, period: hour}
+            error_after: {count: 4, period: hour}
+      - name: books
+        config:
+          freshness:
+            warn_after: {count: 2, period: hour}
+            error_after: {count: 4, period: hour}
+      - name: trade_counts
+        config:
+          freshness:
+            warn_after: {count: 2, period: hour}
+            error_after: {count: 4, period: hour}
+      - name: weather
+        config:
+          freshness:
+            warn_after: {count: 2, period: day}
+            error_after: {count: 3, period: day}

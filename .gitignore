@@ -31,3 +31,6 @@ weather_markets/.user.yml
 data/reference/trades.parquet
 data/reference/trades.parquet.tmp
 data/reference/*.parts/
+
+# Live data downloaded or written locally (the real copy is in GitHub Release assets)
+data/live/
