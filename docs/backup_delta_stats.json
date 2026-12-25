@@ -1,0 +1,62 @@
+{
+ "source": "~/polymarket-local-backup (read-only; sizes and counts only)",
+ "total_bytes": 19723173741,
+ "checkpoint_bytes_all_tables": 19316839539,
+ "checkpoint_share_of_total": 0.9794,
+ "tables": {
+  "bronze/polymarket_events": {
+   "latest_version": 45067,
+   "commit_files_kept": 44709,
+   "checkpoint_files": 4471,
+   "checkpoint_bytes": 10250446817,
+   "delta_log_bytes": 10307942556,
+   "data_files": 45076,
+   "data_bytes": 106573141
+  },
+  "bronze/weather_forecasts": {
+   "latest_version": 4561,
+   "commit_files_kept": 4506,
+   "checkpoint_files": 451,
+   "checkpoint_bytes": 185625270,
+   "delta_log_bytes": 193306318,
+   "data_files": 4562,
+   "data_bytes": 17576332
+  },
+  "gold/market_weather_signals": {
+   "latest_version": 2,
+   "commit_files_kept": 3,
+   "checkpoint_files": 0,
+   "checkpoint_bytes": 0,
+   "delta_log_bytes": 5194,
+   "data_files": 3,
+   "data_bytes": 66326
+  },
+  "gold/significant_moves": {
+   "latest_version": 2,
+   "commit_files_kept": 3,
+   "checkpoint_files": 0,
+   "checkpoint_bytes": 0,
+   "delta_log_bytes": 4827,
+   "data_files": 3,
+   "data_bytes": 11905
+  },
+  "silver/polymarket_events": {
+   "latest_version": 44352,
+   "commit_files_kept": 44350,
+   "checkpoint_files": 4435,
+   "checkpoint_bytes": 8787701552,
+   "delta_log_bytes": 8839260396,
+   "data_files": 87581,
+   "data_bytes": 139034772
+  },
+  "silver/weather_forecasts": {
+   "latest_version": 2404,
+   "commit_files_kept": 2402,
+   "checkpoint_files": 240,
+   "checkpoint_bytes": 93065900,
+   "delta_log_bytes": 99792367,
+   "data_files": 4482,
+   "data_bytes": 18034985
+  }
+ }
+}

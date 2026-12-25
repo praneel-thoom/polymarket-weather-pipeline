@@ -1,104 +1,126 @@
-import pathlib
+"""Streamlit dashboard: pick a storm, see market prices, NHC outlooks and advisories on one timeline.
 
-import duckdb
-import pandas as pd
+Reads only committed files (see src/storm_timeline.py). Run with: make dashboard
+"""
 import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-MARTS_DIR = pathlib.Path(__file__).parent.parent / "data" / "marts"
-GAP = pd.Timedelta(hours=24)  # shade breaks in market data longer than this
+import storm_timeline as stl
 
-st.set_page_config(page_title="Hurricane Market Signal Pipeline", layout="wide")
-st.title("Hurricane Prediction Market vs Weather Signal Dashboard")
-st.caption("Polymarket Cat 5 Hurricane US Landfall odds alongside atmospheric pressure")
-st.info(
-    "Hourly market prices from the bronze history (May 23 to Aug 17 2026), joined to hourly modelled "
-    "historical conditions for each city. Built by the dbt marts. Live streaming is paused."
+st.set_page_config(page_title="Hurricane markets and NHC products", layout="wide")
+
+SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
+INK, INK2, OTHER, RULE = "#191919", "#666666", "#c2c2c2", "#9c9c9c"
+
+
+@st.cache_data
+def load():
+    outlooks, advisories, events = stl.load_nhc()
+    prices = stl.load_prices()
+    table = stl.storm_table(stl.storms(advisories, events), prices)
+    return outlooks, advisories, events, prices, table
+
+
+outlooks, advisories, events, prices, table = load()
+with_prices = table[table.markets > 0].reset_index(drop=True)
+without = table[table.markets == 0]
+
+st.title("Hurricane markets and NHC products, storm by storm")
+r = stl.primary_result()
+st.markdown(
+    f"**Main result (Phase 4): no reliable lead.** Across {r['n_events']} NHC outlook rises in {r['n_clusters']} "
+    "storm clusters, Polymarket storm markets did not move reliably more in the 24 hours before NHC raised "
+    f"formation odds than at comparable times: {r['estimate']:+.3f} log-odds against placebo, 95% CI "
+    f"[{r['ci_low']:+.3f}, {r['ci_high']:+.3f}], p = {r['p_value']:.2f} (`analysis/results/summary.csv`). "
+    "This page shows single storms; it is not the test."
 )
 
+labels = [stl.label(r) for _, r in with_prices.iterrows()]
+isaias = with_prices.index[with_prices.storm_id == "AL092026"]
+default = int(isaias[0]) if len(isaias) else 0
+choice = st.selectbox("Storm (only storms with committed price data)", labels, index=default)
+storm = with_prices.iloc[labels.index(choice)]
+sid = storm.storm_id
 
-@st.cache_data(ttl=3600)
-def load_marts():
-    con = duckdb.connect()
-    lead_lag = con.execute(f"""
-        SELECT window_ts, location_id, avg_yes_price, tick_count, pressure_msl_hpa
-        FROM read_parquet('{MARTS_DIR}/mart_lead_lag.parquet')
-        ORDER BY window_ts
-    """).df()
-    moves = con.execute(f"""
-        SELECT market_id, price_direction, move_count, avg_abs_change_pct, max_abs_change_pct
-        FROM read_parquet('{MARTS_DIR}/mart_signal_accuracy.parquet')
-        ORDER BY move_count DESC
-    """).df()
-    con.close()
-    lead_lag["ts"] = pd.to_datetime(lead_lag["window_ts"], unit="s", utc=True)
-    return lead_lag, moves
+w_prices = stl.window(prices, storm)
+w_outlooks = stl.window(outlooks, storm)
+w_adv = stl.window(advisories[advisories.storm_id == sid], storm)
+w_events = events[(events.cluster == sid) & (events.time >= storm.start) & (events.time <= storm.end)]
 
+if sid == "AL092026":
+    st.info("Isaias prompted the question, so it is **excluded from the Phase 4 test** and shown only as an example.")
+if storm.partial:
+    st.warning(f"Partial price coverage: prices run from {storm['first']:%b %d %H:%M} to {storm['last']:%b %d %H:%M} "
+               f"UTC in a window of {storm.start:%b %d} to {storm.end:%b %d}, or have a gap over 24 hours.")
 
-def with_breaks(df, column):
-    """Insert empty points where hours are missing, so lines do not bridge gaps."""
-    full = pd.date_range(df["ts"].min(), df["ts"].max(), freq="h")
-    return df.set_index("ts")[[column]].reindex(full).rename_axis("ts").reset_index()
+markets = w_prices.drop_duplicates("condition_id").set_index("condition_id")
+highlight = st.multiselect(
+    "Markets to colour (up to 8)", markets.index.tolist(), default=stl.default_highlight(w_prices, sid),
+    format_func=lambda c: markets.loc[c, "question"], max_selections=8)
+show_rest = st.checkbox(f"Show the other {len(markets) - len(highlight)} markets as grey lines", value=True)
 
+fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.06, row_heights=[0.55, 0.22, 0.23],
+                    subplot_titles=("Market YES price (%), markets with price data in the storm window",
+                                    "NHC outlook: highest 7-day formation chance in the Atlantic (%)",
+                                    f"NHC advisories for {storm['name']}: maximum sustained wind (mph)"))
+if show_rest:
+    for cid, g in w_prices[~w_prices.condition_id.isin(highlight)].groupby("condition_id"):
+        fig.add_trace(go.Scatter(x=g.time, y=g.price * 100, mode="lines", line=dict(color=OTHER, width=1),
+                                 opacity=0.6, name="other markets", legendgroup="other",
+                                 showlegend=False, hovertemplate=f"{markets.loc[cid, 'question']}<br>%{{y:.1f}}%"
+                                 "<extra></extra>"), row=1, col=1)
+for i, cid in enumerate(highlight):
+    g = w_prices[w_prices.condition_id == cid]
+    q = markets.loc[cid, "question"]
+    fig.add_trace(go.Scatter(x=g.time, y=g.price * 100, mode="lines", line=dict(color=SERIES[i], width=2),
+                             name=q if len(q) < 70 else q[:67] + "…",
+                             hovertemplate=f"{q}<br>%{{y:.1f}}%<extra></extra>"), row=1, col=1)
+fig.add_trace(go.Scatter(x=w_outlooks.time, y=w_outlooks.chance_7day, mode="lines+markers", line_shape="hv",
+                         line=dict(color=INK, width=2), marker=dict(size=4), showlegend=False,
+                         hovertemplate="Outlook %{x|%b %d %H:%M} UTC<br>%{y}%<extra></extra>"), row=2, col=1)
+fig.add_trace(go.Scatter(x=w_adv.time, y=w_adv.wind_mph, mode="lines+markers", line=dict(color=INK, width=1),
+                         marker=dict(size=8, color=INK), showlegend=False,
+                         customdata=w_adv[["advisory", "headline"]],
+                         hovertemplate="Advisory %{customdata[0]}: %{customdata[1]}<br>%{y} mph<extra></extra>"),
+              row=3, col=1)
+fig.add_hline(y=74, line=dict(color=RULE, width=1, dash="dot"), row=3, col=1,
+              annotation_text="hurricane (74 mph)", annotation_font_color=INK2, annotation_position="top right")
 
-lead_lag, moves = load_marts()
+marks = {"outlook_rise": ("dash", "NHC outlook rise (METHOD.md)"), "first_advisory": ("solid", "first advisory"),
+         "strengthen": ("dot", "category rises")}
+for kind, (dash, text) in marks.items():
+    times = w_events[w_events.kind == kind].time
+    for t in times:
+        for row in (1, 2, 3):
+            fig.add_vline(x=t, line=dict(color=RULE, width=1, dash=dash), row=row, col=1)
+    if len(times):   # legend key for the vertical lines
+        fig.add_trace(go.Scatter(x=[None], y=[None], mode="lines", line=dict(color=RULE, width=1, dash=dash),
+                                 name=f"vertical line: {text}"), row=1, col=1)
 
-location = st.selectbox("Select Location", ["miami", "houston", "new_orleans"], index=0,
-                        format_func=lambda x: x.replace("_", " ").title())
-city = lead_lag[lead_lag["location_id"] == location].sort_values("ts")
-
-latest, previous = city.iloc[-1], city.iloc[-2]
-col1, col2, col3 = st.columns(3)
-col1.metric("Latest Yes Price", f"{latest['avg_yes_price']:.1%}",
-            f"{latest['avg_yes_price'] - previous['avg_yes_price']:+.1%}")
-col2.metric("Latest Pressure", f"{latest['pressure_msl_hpa']:.1f} hPa",
-            f"{latest['pressure_msl_hpa'] - previous['pressure_msl_hpa']:+.1f}")
-col3.metric("Data Range", f"{city['ts'].iloc[0].strftime('%b %d')} to {city['ts'].iloc[-1].strftime('%b %d')}")
-
-name = location.replace("_", " ").title()
-price = with_breaks(city, "avg_yes_price")
-pressure = with_breaks(city, "pressure_msl_hpa")
-
-fig = make_subplots(specs=[[{"secondary_y": True}]])
-fig.add_trace(
-    go.Scatter(x=price["ts"], y=price["avg_yes_price"], name="Yes Price (Cat 5 Landfall)",
-               line=dict(color="orange", width=2), connectgaps=False,
-               hovertemplate="%{x}<br>Price: %{y:.1%}<extra></extra>"),
-    secondary_y=False,
-)
-fig.add_trace(
-    go.Scatter(x=pressure["ts"], y=pressure["pressure_msl_hpa"], name=f"{name} Pressure (hPa)",
-               line=dict(color="steelblue", width=2), connectgaps=False,
-               hovertemplate="%{x}<br>Pressure: %{y:.1f} hPa<extra></extra>"),
-    secondary_y=True,
-)
-breaks = city["ts"].diff()
-for end in city.loc[breaks > GAP, "ts"]:
-    start = city.loc[city["ts"] < end, "ts"].iloc[-1]
-    fig.add_vrect(x0=start, x1=end, fillcolor="red", opacity=0.08, line_width=0)
-    fig.add_annotation(x=start + (end - start) / 2, y=1, yref="paper", text="No market data",
-                       showarrow=False, font=dict(size=11, color="gray"), yanchor="top")
-fig.update_layout(
-    title=f"Polymarket Hurricane Odds and {name} Atmospheric Pressure (hourly)",
-    xaxis_title="Date", height=500, legend=dict(x=0, y=1), hovermode="x unified",
-)
-fig.update_yaxes(title_text="Market Probability", tickformat=".0%", secondary_y=False)
-fig.update_yaxes(title_text="Pressure (hPa)", secondary_y=True)
+fig.update_yaxes(range=[0, 100], row=2, col=1)
+fig.update_yaxes(rangemode="tozero", row=3, col=1)
+fig.update_xaxes(range=[storm.start, storm.end])
+fig.update_layout(height=820, hovermode="closest", legend=dict(orientation="h", y=-0.08, font=dict(color=INK2)),
+                  margin=dict(t=40, l=55, r=10, b=10))
+fig.update_annotations(font_size=12)
 st.plotly_chart(fig, width="stretch")
 
-st.subheader("Price moves over 5%")
-st.caption("Change from the previous price, left out when that price is more than 65 minutes old. "
-           "Hourly backfill changes (before Jul 17) and 30-second live changes are counted together.")
-st.dataframe(moves, hide_index=True, width="stretch")
-
-if st.button("Refresh Now"):
-    st.cache_data.clear()
-    st.rerun()
-
 st.caption(
-    "Weather data by [Open-Meteo.com](https://open-meteo.com/), licensed under "
-    "[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). "
-    "Changes: selected variables and cities, renamed columns, requested in m/s; values otherwise unmodified. "
-    "These are modelled historical conditions, not forecasts."
+    "Prices: `data/reference/prices_30min.parquet` (half-hourly, from Sep 25 2026) and "
+    "`data/raw/bronze_polymarket_events.parquet` (the Cat 5 US landfall market only, May 23 to Aug 18 2026). "
+    "Markets shown are those with price data in the window, which runs from 2 days before the storm's first "
+    "outlook rise or first advisory to 1 day after its last advisory; this is not the Phase 4 eligibility rule, "
+    "which needs trade counts these files do not have. The outlook panel is the basin-wide highest chance, so it "
+    "can include other systems, and it drops once the storm has advisories, because outlooks then no longer cover "
+    "it. NHC products: `data/reference/nhc_raw_2025.json` and `nhc_raw_2026.json`; event "
+    "times as defined in `analysis/METHOD.md`."
 )
+st.caption("No committed price data for: " + ", ".join(f"{r['name']} ({r['year']})" for _, r in without.iterrows())
+           + ". The 2025 prices exist only in the gitignored trades file.")
+
+with st.expander("Data tables"):
+    st.dataframe(w_events[["kind", "time"]].rename(columns={"time": "time (UTC)"}), hide_index=True)
+    st.dataframe(w_adv[["time", "advisory", "headline", "wind_mph", "category"]], hide_index=True)
+    st.dataframe(w_outlooks[["time", "chance_7day"]], hide_index=True)
+    st.dataframe(table.drop(columns=["start", "end"]), hide_index=True)
