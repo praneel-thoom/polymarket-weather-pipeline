@@ -57,3 +57,52 @@ def test_dashboard_renders_every_storm():
     for option in at.selectbox[0].options:
         at.selectbox[0].select(option).run()
         assert not at.exception, option
+
+
+def test_default_highlight_is_at_most_four_atlantic_markets(table):
+    prices = stl.load_prices()
+    from live_rules import is_tracked
+    for sid, storm in table[table.markets > 0].iterrows():
+        w = stl.window(prices, storm)
+        chosen = stl.default_highlight(w, sid)
+        assert 1 <= len(chosen) <= 4, sid
+        questions = w.drop_duplicates("condition_id").set_index("condition_id").loc[chosen, "question"]
+        assert all(is_tracked(q) for q in questions), (sid, list(questions))
+    isaias = stl.default_highlight(stl.window(prices, table.loc["AL092026"]), "AL092026")
+    names = [stl.short_name(q) for q in prices.drop_duplicates("condition_id").set_index("condition_id")
+             .loc[isaias, "question"]]
+    assert names == ["First 2026 hurricane is named Isaias", "Isaias peaks at Cat 3",
+                     "Isaias hits Mississippi as a hurricane", "Isaias peaks at Cat 4"]
+
+
+@pytest.mark.parametrize("question,short", [
+    ("Will Isaias peak at Category 1 or weaker?", "Isaias peaks at Cat 1 or weaker"),
+    ("Tropical Storm Fay strengthens to a hurricane?", "Fay becomes a hurricane"),
+    ("Will any Category 4 hurricane make landfall in the US in before 2027?", "US Cat 4 landfall before 2027"),
+    ("Will the first Atlantic hurricane form between October 1 and October 10, 2026?",
+     "First hurricane forms Oct 1–10"),
+    ("Will there be 1-3 hurricanes during the Atlantic Hurricane Season in 2026?", "1-3 Atlantic hurricanes in 2026"),
+    (stl.BRONZE_QUESTION, "US Cat 5 landfall in 2026"),
+])
+def test_short_names(question, short):
+    assert stl.short_name(question) == short
+
+
+def test_short_names_of_atlantic_markets_fit_a_legend():
+    from live_rules import is_tracked
+    questions = pd.read_csv(REPO / "data/reference/markets.csv").question
+    assert all(len(stl.short_name(q)) <= 40 for q in questions if is_tracked(q))
+
+
+def test_outlook_drop_at_formation():
+    outlooks, advisories, _ = stl.load_nhc()
+    first = advisories[advisories.storm_id == "AL092026"].time.min()
+    t, before, after = stl.outlook_drop(outlooks, first)
+    assert (before, after) == (100, 0) and t > first
+    assert stl.outlook_drop(outlooks, advisories[advisories.storm_id == "AL012026"].time.min()) is None
+
+
+def test_dashboard_reading_guide_and_defaults():
+    text = DASHBOARD.read_text()
+    assert "**How to read this.**" in text
+    assert 'as grey lines", value=False)' in text

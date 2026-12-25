@@ -9,11 +9,13 @@ The markets shown for a storm are simply those with price data in its window. Th
 Phase 4 eligibility rule, which needs trade counts that the committed price files do not have.
 The 2025 storms have no committed prices (their prices exist only in the gitignored trades file).
 """
+import re
 from pathlib import Path
 
 import pandas as pd
 
 import lead_lag as ll
+from live_rules import is_tracked
 
 REPO = Path(__file__).resolve().parent.parent
 NHC = {2025: REPO / "data/reference/nhc_raw_2025.json", 2026: REPO / "data/reference/nhc_raw_2026.json"}
@@ -101,13 +103,62 @@ def window(frame, storm, column="time"):
     return frame[(frame[column] >= storm["start"]) & (frame[column] <= storm["end"])]
 
 
-def default_highlight(window_prices, storm_id, n=3):
-    """Markets to colour by default: those specific to this storm, else the n with most total volume (markets.csv)."""
+def default_highlight(window_prices, storm_id, n=4):
+    """Markets to colour by default (at most n): this storm's own markets, else Atlantic storm markets
+    (live_rules.is_tracked), most total volume in markets.csv first."""
     markets = window_prices.drop_duplicates("condition_id")
     own = markets[markets.scope == storm_id]
-    if not own.empty:
-        return own.condition_id.tolist()[:8]
-    return markets.sort_values("volume", ascending=False, na_position="last").condition_id.tolist()[:n]
+    pool = own if not own.empty else markets[markets.question.map(lambda q: is_tracked(str(q)))]
+    if pool.empty:
+        pool = markets
+    return pool.sort_values("volume", ascending=False, na_position="last").condition_id.tolist()[:n]
+
+
+SHORT = [
+    (r"^Will the name of the first hurricane in the Atlantic for the (\d{4}) Hurricane Season be (\w+)\?$",
+     r"First \1 hurricane is named \2"),
+    (r"^Will (\w+) peak at Category (.+)\?$", r"\1 peaks at Cat \2"),
+    (r"^Will (\w+) make landfall in (.+) as a hurricane\?$", r"\1 hits \2 as a hurricane"),
+    (r"^Tropical Storm (\w+) strengthens to a hurricane\?$", r"\1 becomes a hurricane"),
+    (r"^Will any Category (\d) hurricane make landfall in the US (?:in )?before (\d{4})\?$",
+     r"US Cat \1 landfall before \2"),
+    (r"^Will a Category (\d) hurricane make landfall in the US in (\d{4})\?.*$", r"US Cat \1 landfall in \2"),
+    (r"^Will there be (\S+) hurricanes during the Atlantic Hurricane Season in (\d{4})\?$",
+     r"\1 Atlantic hurricanes in \2"),
+    (r"^Will there be no hurricane in the Atlantic for the (\d{4}) Hurricane Season\?$",
+     r"No Atlantic hurricane in \1"),
+    (r"^Will (\d+) or more hurricanes make landfall in the US in (\d{4})\?$", r"\1+ US hurricane landfalls in \2"),
+    (r"^Will a hurricane make landfall in (.+) (?:by|before) .*\?$", r"Hurricane landfall in \1"),
+    (r"^Will no (?:Atlantic )?hurricane form in (\w{3})\w* (\d{4})\?$", r"No hurricane forms in \1 \2"),
+    (r"^Will no (?:Atlantic )?hurricane form by (\w{3})\w* (\d+), (\d{4})\?$", r"No hurricane by \1 \2, \3"),
+    (r"^Will the first Atlantic hurricane form between (\w{3})\w* (\d+) and \w+ (\d+), \d{4}\?$",
+     r"First hurricane forms \1 \2–\3"),
+    (r"^Will the next hurricane form between (\w{3})\w* (\d+) and \w+ (\d+), \d{4}\?$",
+     r"Next hurricane forms \1 \2–\3"),
+]
+
+
+def short_name(question, limit=40):
+    """A short plain name for a market question, for legends."""
+    q = str(question).strip()
+    for pattern, repl in SHORT:
+        if re.match(pattern, q):
+            return re.sub(pattern, repl, q)
+    q = re.sub(r"^Will (the )?", "", q).rstrip("?")
+    return q if len(q) <= limit else q[: limit - 1].rstrip() + "…"
+
+
+def outlook_drop(outlooks, first_advisory):
+    """(time, before, after) if the basin-wide outlook chance falls at the storm's first advisory, else None.
+
+    Once a storm has advisories, NHC outlooks no longer cover it, so the highest chance usually drops.
+    """
+    before = outlooks[outlooks.time <= first_advisory]
+    after = outlooks[outlooks.time > first_advisory]
+    if before.empty or after.empty:
+        return None
+    b, a = before.chance_7day.iloc[-1], after.chance_7day.iloc[0]
+    return (after.time.iloc[0], int(b), int(a)) if a < b else None
 
 
 def primary_result():
