@@ -1,0 +1,34 @@
+name: Data freshness
+
+# Hourly. Fails (red badge in the README, and GitHub's failed-run email) when live data is late:
+# dbt source freshness errors after 4 hours for Polymarket data and 3 days for weather, and the
+# coverage step fails when there is no data or the latest run tracked no market.
+on:
+  schedule:
+    - cron: "50 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  freshness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: pip install -r requirements.txt
+      - name: Download live data, report freshness and slot coverage
+        run: python src/live_freshness.py
+      - name: dbt source freshness
+        if: always()
+        working-directory: weather_markets
+        run: dbt source freshness --select source:live --profiles-dir .

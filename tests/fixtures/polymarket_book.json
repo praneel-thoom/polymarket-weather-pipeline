@@ -1,0 +1,4 @@
+{"market": "0xabc", "asset_id": "111", "timestamp": "1798165533804", "hash": "x",
+ "bids": [{"price": "0.10", "size": "50"}, {"price": "0.30", "size": "20"}, {"price": "0.28", "size": "5"}],
+ "asks": [{"price": "0.90", "size": "7"}, {"price": "0.34", "size": "10"}, {"price": "0.36", "size": "4"}],
+ "min_order_size": "5", "tick_size": "0.01", "neg_risk": false, "last_trade_price": "0.31"}

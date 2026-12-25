@@ -4,7 +4,9 @@ Result: no reliable lead. Across 55 NHC outlook rises in 29 storm clusters (2025
 
 A data pipeline that collects Polymarket odds on hurricane landfall and lines them up with hourly Gulf Coast weather, as groundwork for asking whether the market moves before or after weather information. Live market data flowed from the Polymarket API through Kafka and Spark Structured Streaming into a Delta Lake medallion on S3. A local copy of that history is modelled with dbt and DuckDB and served through a Streamlit dashboard. Weather is hourly modelled historical conditions from [Open-Meteo](https://open-meteo.com/), fetched in batch.
 
-**[View Live Dashboard](https://thoom-polymarket-weather.streamlit.app)** · Covers **May 23 to Aug 17 2026**. Live AWS streaming is paused.
+**[View Live Dashboard](https://thoom-polymarket-weather.streamlit.app)** · Covers **May 23 to Aug 17 2026**. Live AWS streaming is paused; live collection now runs on GitHub Actions ([below](#live-collection-github-actions)).
+
+[![Data freshness](https://github.com/praneel-thoom/polymarket-weather-pipeline/actions/workflows/freshness.yml/badge.svg)](https://github.com/praneel-thoom/polymarket-weather-pipeline/actions/workflows/freshness.yml) Red means live data is late or missing; the run page shows which dataset and the 30-minute slot coverage.
 
 ***
 
@@ -90,6 +92,27 @@ The live path (solid arrows on the left) streamed Polymarket prices into Delta L
 | [Open-Meteo](https://open-meteo.com/) archive | Hourly modelled historical conditions for Miami, New Orleans, and Houston: wind speed and gusts (m/s), sea-level pressure, humidity, temperature. Stored in `data/raw/weather_open_meteo.parquet` (May 23 to Aug 17 2026) | Batch, `backfill_weather.py` |
 
 ***
+
+## Live collection (GitHub Actions)
+
+A scheduled GitHub Actions job (`.github/workflows/collect.yml`, `src/live_collect.py`) collects without AWS or any paid service:
+
+| Dataset | What | When | Key |
+| - | - | - | - |
+| `markets` | Open Atlantic storm markets found by search, filtered by `src/live_rules.py` | every run | market and month |
+| `books` | Top 10 levels of each side of the YES order book | every 30 minutes | token, slot, side, level |
+| `quotes` | Best bid and ask, mid, spread, depth within 5 cents | every 30 minutes | token, slot |
+| `trade_counts` | Number of trades and volume per market per 30-minute window. **No individual trades are stored** | every 30 minutes, closed windows only | market, window end |
+| `runs` | One row per 30-minute slot that ran: markets, books, errors | every 30 minutes | slot |
+| `weather` | Open-Meteo hourly modelled historical conditions, last 3 complete days | daily | city, hour |
+
+- **Where it goes.** Monthly [GitHub Release](https://github.com/praneel-thoom/polymarket-weather-pipeline/releases) assets in this repo (`live-YYYY-MM`, one parquet file per dataset), never git commits, so cloning the repo does not grow with the data. There is no retention limit. At today's 5 tracked markets a month is about 108,000 order-book rows and 7,200 quote rows; the file size will be stated once a month of real data exists.
+- **Reruns add nothing.** Each run downloads the month's asset, appends its rows and keeps the first row for each key. It checks that keys are unique, columns are unchanged and the row count has not fallen, then uploads under a new name, reads it back, and only then deletes the old asset. A failed upload loses nothing, and a concurrency group stops two runs writing at once.
+- **Two times on every row:** the time the information describes (slot, book timestamp, window end, weather hour) and `ingested_utc`.
+- **Freshness fails visibly.** `.github/workflows/freshness.yml` runs hourly: `dbt source freshness` (`weather_markets/models/live/sources.yml`) errors when Polymarket data is over 4 hours old or weather over 3 days old, which turns the badge above red and makes GitHub send a failed-run email. The run summary lists the latest fetch per dataset and the expected against captured 30-minute slots for the last day, the last week and since collection began.
+- **GitHub cron is best effort.** Scheduled runs can start late or be skipped when Actions is busy. A late run counts for the slot it starts in; a skipped one shows as a missing slot in the coverage table. Trade counts fill windows missed in the last 24 hours on the next run. GitHub also disables scheduled workflows in a public repo after 60 days without a commit (it emails first), which would stop both collection and the freshness check.
+- **Phase 4 stays frozen.** The live code never writes under `data/reference/`, `data/raw/` or `analysis/` (checked in code and tests), uses its own market rules, and `tests/test_frozen_inputs.py` checks the SHA-256 of every pre-registered Phase 4 input and result against `analysis/frozen_inputs.sha256`.
+- Only Polymarket and Open-Meteo are collected live. NHC products are not, so new storms cannot be added to the Phase 4 event study from this job alone.
 
 ## Pipeline Layers (streaming, paused)
 
@@ -200,6 +223,8 @@ make setup build test dashboard
 
 ## Full Streaming Setup
 
+Kafka and Spark are kept for learning. About 3,300 messages a day do not need them, and live collection runs as the batch GitHub Actions job above. The order-book websocket that would give them real work needs an always-on host, so it is not built.
+
 **Requirements:** Python 3, Docker, Java 17, and an AWS account.
 
 | Variable | Purpose |
@@ -240,7 +265,7 @@ python src/backfill_polymarket.py --start 2026-12-21 --end 2026-12-22   # defaul
 
 ## Known Limitations
 
-- The data is fixed at May 23 to Aug 17 2026. Live AWS streaming is paused, so new data is not arriving.
+- The marts and dashboard cover May 23 to Aug 17 2026. New live data goes to release assets (see [Live collection](#live-collection-github-actions)) and is not yet modelled into the marts.
 - There is no market data from July 18 to August 1, when the pipeline was down.
 - Prices before July 17 come from an hourly historical backfill, not the 30-second live poller.
 - A price change is left empty when the previous price is more than 65 minutes old. The limit is 65 rather than 60 minutes because backfill prices arrive roughly hourly, a few seconds either side, and a strict hour would drop genuine hour-to-hour changes.
@@ -262,11 +287,16 @@ src/
 ├── backfill_polymarket.py   Polymarket price history (v2 endpoint) to data/raw
 ├── backfill_weather.py      Open-Meteo hourly modelled conditions to data/raw
 ├── quality_checks.py        Duplicate-key and wind-unit checks
+├── live_collect.py          Live collector: markets, books, quotes, trade counts, weather
+├── live_store.py            Keep-first merges and monthly release assets
+├── live_freshness.py        Freshness and 30-minute slot coverage summary
+├── live_rules.py            Which open markets the live collector tracks
 └── dashboard.py             Streamlit dashboard (reads data/marts)
 
 weather_markets/             dbt project (profiles.yml included)
 ├── models/staging/          Staging views over data/raw
 ├── models/marts/            Lead-lag and signal accuracy marts
+├── models/live/             Live sources for dbt source freshness
 ├── macros/window_epoch.sql  Floors timestamps to window starts
 └── tests/                   Generic and singular dbt tests
 
@@ -280,6 +310,8 @@ tests/                       pytest tests and fixtures
 scripts/                     Sample and export scripts, mart comparison, small-files simulation
 docs/                        Small-files simulation results
 .github/workflows/ci.yml     CI: make setup build test, mart comparison, Spark test
+.github/workflows/collect.yml    Live collection every 30 minutes, weather daily
+.github/workflows/freshness.yml  Hourly freshness check and coverage summary
 Makefile                     setup, build, test, dashboard
 docker-compose.yml           Kafka and Zookeeper
 ```

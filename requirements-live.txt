@@ -1,0 +1,5 @@
+# Live collector only (GitHub Actions collect workflow). make setup installs requirements.txt instead.
+pandas
+pyarrow
+requests
+numpy
