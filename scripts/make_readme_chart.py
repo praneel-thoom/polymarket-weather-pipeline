@@ -45,7 +45,7 @@ def main():
     ax.tick_params(colors=INK2, length=0)
     ax.set_xlabel("Hours from the NHC outlook", color=INK2)
     ax.set_ylabel("Change in log-odds from the price at the outlook", color=INK2)
-    fig.suptitle("Markets did not move more before NHC outlook rises than at comparable times",
+    fig.suptitle("No reliable extra market move before NHC outlook rises",
                  x=0.07, ha="left", color=INK, fontsize=11.5, fontweight="bold")
     ax.set_title(f"{int(primary.n_events)} outlook rises, {int(primary.n_clusters)} storm clusters, 2025–2026, "
                  "Isaias excluded. Band: 95% CI over storm clusters.", loc="left", color=INK2, fontsize=9)
