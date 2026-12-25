@@ -148,14 +148,17 @@ def count_trades(condition_id, trades, windows, now):
 # ----------------------------------------------------------------------------- weather
 
 def weather_frame(today, now, fetch=bw.fetch_hourly):
-    """Hourly weather for the last WEATHER_DAYS complete UTC days; hours Open-Meteo has not filled are dropped."""
+    """Hourly weather for the last WEATHER_DAYS complete UTC days.
+
+    Hours with any missing value are dropped, so a later run can store them complete (rows are keep-first).
+    """
     start, end = today - timedelta(days=WEATHER_DAYS), today - timedelta(days=1)
     frames = []
     for location_id, c in bw.LOCATIONS.items():
         frames.append(bw.to_frame(fetch(c["lat"], c["lon"], start.isoformat(), end.isoformat()), location_id, now))
     df = pd.concat(frames, ignore_index=True)
     value_cols = [col for col, _ in bw.VARIABLES.values()]
-    df = df.dropna(subset=value_cols, how="all").rename(columns={"fetched_at": "ingested_utc"})
+    df = df.dropna(subset=value_cols, how="any").rename(columns={"fetched_at": "ingested_utc"})
     bw.warn_if_wind_suspect(df)
     return df
 

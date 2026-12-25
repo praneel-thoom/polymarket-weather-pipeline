@@ -7,6 +7,7 @@ and git history does not grow with data.
 
 Asset names: <dataset>-<YYYY-MM>-r<run id>.<attempt>.parquet in the release tagged live-<YYYY-MM>.
 """
+import hashlib
 import json
 import os
 import re
@@ -37,6 +38,10 @@ PROTECTED = ("data/reference", "data/raw", "data/sample", "data/marts", "analysi
 
 class IntegrityError(RuntimeError):
     pass
+
+
+class StoreError(RuntimeError):
+    """The release store could not be read or written (network, auth, rate limit...)."""
 
 
 def check_out_dir(path, repo=REPO):
@@ -105,30 +110,40 @@ class GitHubStore:
     def __init__(self, repo=None):
         self.repo = repo or os.environ.get("GITHUB_REPOSITORY")
 
-    def _gh(self, *args, check=True):
+    def _gh(self, *args):
         cmd = ["gh", *args] + (["--repo", self.repo] if self.repo else [])
-        return subprocess.run(cmd, check=check, capture_output=True, text=True)
+        return subprocess.run(cmd, check=False, capture_output=True, text=True)
+
+    def _ok(self, out, what):
+        if out.returncode != 0:
+            raise StoreError(f"gh {what} failed: {out.stderr.strip()}")
+        return out
+
+    def _view(self, tag):
+        """Assets of the release, or None only when the release does not exist. Any other error raises."""
+        out = self._gh("release", "view", tag, "--json", "assets")
+        if out.returncode != 0 and "release not found" in out.stderr.lower():
+            return None
+        return [a["name"] for a in json.loads(self._ok(out, f"release view {tag}").stdout)["assets"]]
 
     def list_assets(self, tag):
-        out = self._gh("release", "view", tag, "--json", "assets", check=False)
-        if out.returncode != 0:
-            return []
-        return [a["name"] for a in json.loads(out.stdout)["assets"]]
+        return self._view(tag) or []
 
     def ensure_release(self, tag):
-        if self._gh("release", "view", tag, check=False).returncode != 0:
-            self._gh("release", "create", tag, "--title", f"Live data {tag[5:]}", "--notes", ATTRIBUTION,
-                     "--latest=false")
+        if self._view(tag) is None:
+            self._ok(self._gh("release", "create", tag, "--title", f"Live data {tag[5:]}", "--notes", ATTRIBUTION,
+                              "--latest=false"), f"release create {tag}")
 
     def download(self, tag, name, dest_dir):
-        self._gh("release", "download", tag, "--pattern", name, "--dir", str(dest_dir), "--clobber")
+        self._ok(self._gh("release", "download", tag, "--pattern", name, "--dir", str(dest_dir), "--clobber"),
+                 f"download {name}")
         return Path(dest_dir) / name
 
     def upload(self, tag, path):
-        self._gh("release", "upload", tag, str(path))
+        self._ok(self._gh("release", "upload", tag, str(path)), f"upload {Path(path).name}")
 
     def delete(self, tag, name):
-        self._gh("release", "delete-asset", tag, name, "--yes")
+        self._ok(self._gh("release", "delete-asset", tag, name, "--yes"), f"delete {name}")
 
 
 class LocalStore:
@@ -156,13 +171,64 @@ class LocalStore:
         (self.root / tag / name).unlink()
 
 
+def dataset_assets(names, dataset, month):
+    """Asset names of one dataset and month, newest first."""
+    found = []
+    for name in names:
+        m = ASSET.match(name)
+        if m and m["dataset"] == dataset and m["month"] == month:
+            found.append(((int(m["run"]), int(m["attempt"])), name))
+    return [name for _, name in sorted(found, reverse=True)]
+
+
+def read_current(store, dataset, month, workdir):
+    """(DataFrame or None, name read, every asset of this dataset and month seen).
+
+    Reads the newest asset; if it downloads but cannot be parsed, tries the next older one.
+    A download error is raised, not skipped, so a transient failure never hides newer data.
+    If assets exist but none can be parsed, raises IntegrityError.
+    """
+    tag = f"live-{month}"
+    seen = dataset_assets(store.list_assets(tag), dataset, month)
+    for name in seen:
+        path = store.download(tag, name, workdir)
+        try:
+            return pd.read_parquet(path), name, seen
+        except Exception as error:  # corrupt or truncated file: try the next older asset
+            print(f"WARNING: {tag}/{name} cannot be read ({error}); trying an older asset")
+    if seen:
+        raise IntegrityError(f"{dataset} {month}: {len(seen)} assets exist but none can be read")
+    return None, None, seen
+
+
 def read_latest(store, dataset, month, workdir):
     """The current asset of one dataset and month as a DataFrame, or None."""
-    tag = f"live-{month}"
-    name = latest_assets(store.list_assets(tag)).get((dataset, month))
-    if name is None:
-        return None, None
-    return pd.read_parquet(store.download(tag, name, workdir)), name
+    frame, name, _ = read_current(store, dataset, month, workdir)
+    return frame, name
+
+
+def sha256(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def upload_verified(store, tag, path, workdir):
+    """Upload, download it again and compare bytes. On any failure delete what was uploaded, then raise."""
+    name = Path(path).name
+    try:
+        store.upload(tag, path)
+        verify = Path(workdir) / "verify"
+        verify.mkdir(exist_ok=True)
+        back = store.download(tag, name, verify)
+        if sha256(back) != sha256(path):
+            raise IntegrityError(f"{tag}/{name}: uploaded contents differ from what was written")
+        pd.read_parquet(back)
+    except Exception:
+        try:
+            if name in store.list_assets(tag):
+                store.delete(tag, name)
+        except Exception as cleanup:
+            print(f"WARNING: could not delete bad asset {tag}/{name}: {cleanup}")
+        raise
 
 
 def publish(store, dataset, frame, run_id, attempt=1):
@@ -174,7 +240,7 @@ def publish(store, dataset, frame, run_id, attempt=1):
     with tempfile.TemporaryDirectory() as workdir:
         for month, part in frame.groupby(month_of(frame[time_col])):
             tag = f"live-{month}"
-            old, old_name = read_latest(store, dataset, month, workdir)
+            old, _, seen = read_current(store, dataset, month, workdir)
             part = part.reset_index(drop=True)
             merged = merge_markets(old, part) if dataset == "markets" else merge_keep_first(old, part, key)
             check(old, merged, key, dataset)
@@ -186,16 +252,9 @@ def publish(store, dataset, frame, run_id, attempt=1):
             path.parent.mkdir(exist_ok=True)
             merged.to_parquet(path, index=False)
             store.ensure_release(tag)
-            store.upload(tag, path)
-            check_dir = Path(workdir) / "verify"
-            check_dir.mkdir(exist_ok=True)
-            back = pd.read_parquet(store.download(tag, name, check_dir))
-            if len(back) != len(merged):
-                raise IntegrityError(f"{dataset} {month}: uploaded asset reads back {len(back)} rows, "
-                                     f"expected {len(merged)}")
-            for stale in store.list_assets(tag):
-                m = ASSET.match(stale)
-                if m and m["dataset"] == dataset and m["month"] == month and stale != name:
+            upload_verified(store, tag, path, workdir)
+            for stale in seen:          # only assets seen when the old data was read; none if none were
+                if stale != name:
                     store.delete(tag, stale)
             report[month] = (0 if old is None else len(old), len(merged), True)
     return report

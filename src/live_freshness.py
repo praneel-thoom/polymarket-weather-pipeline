@@ -58,8 +58,14 @@ def expected_slots(start, now):
 
 
 def coverage(runs, now):
-    """Captured against expected slots for the last 24 hours, the last 7 days and all data, plus missing slots."""
-    captured = set(pd.to_datetime(runs["slot_utc"], utc=True))
+    """Captured against expected slots for the last 24 hours, the last 7 days and all data, plus missing slots.
+
+    A slot counts as captured only if its run stored at least one order book.
+    """
+    stored = runs[runs["n_books"] > 0]
+    if stored.empty:
+        return pd.DataFrame(columns=["window", "expected", "captured", "coverage_pct"]), []
+    captured = set(pd.to_datetime(stored["slot_utc"], utc=True))
     start = min(captured)
     rows, missing_7d = [], []
     for label, since in (("last 24 hours", now - pd.Timedelta(hours=24)), ("last 7 days", now - pd.Timedelta(days=7)),
