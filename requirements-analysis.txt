@@ -1,0 +1,5 @@
+# Phase 4 notebook only (not needed for make test or CI)
+nbformat
+nbclient
+ipykernel
+matplotlib

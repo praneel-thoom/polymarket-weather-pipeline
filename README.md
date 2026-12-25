@@ -1,5 +1,7 @@
 # Polymarket Weather Pipeline
 
+Result: no reliable lead. Across 55 NHC outlook rises in 29 storm clusters (2025 and 2026, excluding Isaias, the storm that prompted the question), Polymarket storm markets did not move reliably more in the 24 hours before NHC raised formation odds than at comparable times: +0.013 log-odds against placebo, 95% CI [−0.032, +0.056], p = 0.61. Trading is thin (the median price at the event was 21 hours old), so this test could miss a small or brief lead.
+
 A data pipeline that collects Polymarket odds on hurricane landfall and lines them up with hourly Gulf Coast weather, as groundwork for asking whether the market moves before or after weather information. Live market data flowed from the Polymarket API through Kafka and Spark Structured Streaming into a Delta Lake medallion on S3. A local copy of that history is modelled with dbt and DuckDB and served through a Streamlit dashboard. Weather is hourly modelled historical conditions from [Open-Meteo](https://open-meteo.com/), fetched in batch.
 
 **[View Live Dashboard](https://thoom-polymarket-weather.streamlit.app)** · Covers **May 23 to Aug 17 2026**. Live AWS streaming is paused.
@@ -12,7 +14,7 @@ Do informed traders on Polymarket price in hurricane developments before or afte
 
 Prediction markets aggregate what traders believe about an event, while weather models describe what the atmosphere is doing. If traders react first, the market carries information the weather data does not yet show. If they react after, the market is a lagging echo of public data.
 
-**Status: not answered yet.** The pipeline aligns Cat 5 landfall odds with hourly weather for Miami, New Orleans, and Houston, and isolates price moves of more than 5%. It does not yet test whether those moves come before or after weather changes. That test is future work.
+**Status:** the NHC part is answered above, using the pre-registered method in [`analysis/METHOD.md`](analysis/METHOD.md) and the notebook [`analysis/lead_lag.ipynb`](analysis/lead_lag.ipynb). The weather part is not: the pipeline aligns Cat 5 landfall odds with hourly weather for Miami, New Orleans, and Houston, and isolates price moves of more than 5%, but it does not test whether those moves come before or after weather changes.
 
 ***
 
