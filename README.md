@@ -2,21 +2,45 @@
 
 Result: no reliable lead. Across 55 NHC outlook rises in 29 storm clusters (2025 and 2026, excluding Isaias, the storm that prompted the question), Polymarket storm markets did not move reliably more in the 24 hours before NHC raised formation odds than at comparable times: +0.013 log-odds against placebo, 95% CI [−0.032, +0.056], p = 0.61. Trading is thin (the median price at the event was 21 hours old), so this test could miss a small or brief lead.
 
-A data pipeline that collects Polymarket odds on hurricane landfall and lines them up with hourly Gulf Coast weather, as groundwork for asking whether the market moves before or after weather information. Live market data flowed from the Polymarket API through Kafka and Spark Structured Streaming into a Delta Lake medallion on S3. A local copy of that history is modelled with dbt and DuckDB and served through a Streamlit dashboard. Weather is hourly modelled historical conditions from [Open-Meteo](https://open-meteo.com/), fetched in batch.
+Numbers: the primary row of [`analysis/results/summary.csv`](analysis/results/summary.csv) and [`analysis/results/staleness.csv`](analysis/results/staleness.csv). The method was written in [`analysis/METHOD.md`](analysis/METHOD.md) and committed before any result was computed; the analysis is [`src/lead_lag.py`](src/lead_lag.py) and the notebook [`analysis/lead_lag.ipynb`](analysis/lead_lag.ipynb).
 
-**[View Live Dashboard](https://thoom-polymarket-weather.streamlit.app)** · Covers **May 23 to Aug 17 2026**. Live AWS streaming is paused; live collection now runs on GitHub Actions ([below](#live-collection-github-actions)).
+![Market price path around NHC outlook rises against comparable placebo times](docs/img/outlook_rise_event_study.png)
 
-[![Data freshness](https://github.com/praneel-thoom/polymarket-weather-pipeline/actions/workflows/freshness.yml/badge.svg)](https://github.com/praneel-thoom/polymarket-weather-pipeline/actions/workflows/freshness.yml) Red means live data is late or missing; the run page shows which dataset and the 30-minute slot coverage.
+*Mean change in log-odds of each event's markets, relative to the price at the outlook, around the 55 outlook rises, against the mean at comparable placebo times. The test compares the 24-hour change before the outlook with its placebo expectation. Data: [`analysis/results/paths.csv`](analysis/results/paths.csv); drawn by `scripts/make_readme_chart.py`.*
+
+**[Dashboard](https://thoom-polymarket-weather.streamlit.app)**: pick a storm and see market prices, NHC outlooks and advisories on one timeline, for the 8 storms of 2026 with committed price data.
+
+[![Data freshness](https://github.com/praneel-thoom/polymarket-weather-pipeline/actions/workflows/freshness.yml/badge.svg)](https://github.com/praneel-thoom/polymarket-weather-pipeline/actions/workflows/freshness.yml) Live collection of Polymarket and Open-Meteo data runs on GitHub Actions ([below](#live-collection-github-actions)). Red means live data is late or missing; the run page shows which dataset and the 30-minute slot coverage.
 
 ***
 
 ## The Question
 
-Do informed traders on Polymarket price in hurricane developments before or after weather information changes?
+**Main question: do Polymarket hurricane-market odds move before NHC information?** If traders react before the National Hurricane Center raises its formation odds or starts advisories, the market carries information NHC has not yet published. If not, the market follows public information. This is answered above with a pre-registered event study.
 
-Prediction markets aggregate what traders believe about an event, while weather models describe what the atmosphere is doing. If traders react first, the market carries information the weather data does not yet show. If they react after, the market is a lagging echo of public data.
+**Untested: the weather comparison.** The dbt marts line the Cat 5 landfall market's hourly price up with modelled weather for Miami, New Orleans and Houston, but no lead/lag test has been run on weather, so this repository makes no claim about whether odds move before or after weather changes.
 
-**Status:** the NHC part is answered above, using the pre-registered method in [`analysis/METHOD.md`](analysis/METHOD.md) and the notebook [`analysis/lead_lag.ipynb`](analysis/lead_lag.ipynb). The weather part is not: the pipeline aligns Cat 5 landfall odds with hourly weather for Miami, New Orleans, and Houston, and isolates price moves of more than 5%, but it does not test whether those moves come before or after weather changes.
+## How the test works
+
+Full rules in [`analysis/METHOD.md`](analysis/METHOD.md).
+
+- **Events.** An outlook rise is an NHC Atlantic outlook whose highest 7-day formation chance is at least 20 points above the lowest chance in the previous 24 hours, timed from the first outlook of the rise. Issue times come from each bulletin's WMO header (`src/nhc_text.py`). First advisories and category rises are secondary events.
+- **Markets.** For each event, Polymarket storm markets with a clear direction that had at least 3 trades from 8 days to 24 hours before the event, chosen from trades before the pre-event window only. Trades are in `data/reference/trades.parquet`, which is not committed; only aggregated results are.
+- **Measure.** The signed change in log-odds over the 24 hours before the event, minus the expected change at routine outlook times in the same year and within 30 days, at least 48 hours from any event.
+- **Uncertainty.** The estimate is the mean over storm clusters. The 95% CI comes from 10,000 bootstrap resamples of clusters, and the p-value from 5,000 placebo draws.
+- **Isaias** (Oct 2026) prompted the question, so it is left out of every test and shown only as an example in the notebook and the dashboard.
+
+| Analysis (`analysis/results/summary.csv`) | Estimate | 95% CI | p | Events (storm clusters) |
+| - | - | - | - | - |
+| **Primary:** outlook rise, 24 h before, log-odds | +0.013 | [−0.032, +0.056] | 0.61 | 55 (29) |
+| Secondary: outlook rise, 24 h after | +0.035 | [+0.006, +0.066] | 0.14 | 55 (29) |
+| Secondary: first advisory, 24 h before | +0.056 | [−0.009, +0.117] | 0.14 | 22 (22) |
+| Secondary: outlook rise, 24 h before, cents | +0.238 | [−0.344, +0.724] | 0.37 | 55 (29) |
+| Descriptive: category rise, 24 h before (2025 only) | +0.182 | [+0.051, +0.314] | 0.0004 | 19 (5) |
+
+Secondary rows are not corrected for multiple comparisons; the category-rise row rests on 5 storms and is descriptive only.
+
+**Limitations.** Trading is thin: at an outlook rise the median price was 21.4 hours old, and 32% of event-market pairs had no trade in the 48-hour window (`analysis/results/staleness.csv`), which pulls measured moves toward zero. The outlook uses the basin-wide highest chance, which can miss or blur a single system's rise.
 
 ***
 
@@ -24,62 +48,48 @@ Prediction markets aggregate what traders believe about an event, while weather 
 
 ```mermaid
 flowchart LR
-    subgraph S1["1. SOURCES"]
-        CLOB["Polymarket CLOB API<br/>every 30s"]
-        PH["Polymarket<br/>price history"]
-        OM["Open-Meteo archive<br/>hourly modelled conditions<br/>Miami, New Orleans, Houston"]
+    subgraph RESEARCH["Phase 4 event study (batch)"]
+        NHCA["NHC outlooks and advisories<br/>Iowa State archive<br/>backfill_nhc.py"]
+        TR["Polymarket trades<br/>backfill_trades.py<br/>(not committed)"]
+        PH["Polymarket price history<br/>prices_30min.parquet"]
+        REF[("data/reference")]
+        LL["lead_lag.py<br/>pre-registered test"]
+        RES[("analysis/results<br/>aggregated only")]
     end
 
-    subgraph S2["2. INGESTION (Python)"]
-        PP["poll_polymarket.py"]
-        BP["backfill_polymarket.py"]
-        BW["backfill_weather.py"]
+    subgraph LIVE["Live collection (GitHub Actions)"]
+        COL["collect.yml<br/>every 30 min; weather daily"]
+        REL[("Release assets<br/>live-YYYY-MM")]
+        FR["freshness.yml<br/>hourly, fails visibly"]
     end
 
-    subgraph S3["3. MESSAGING"]
-        K[("Kafka")]
+    subgraph STREAM["Streaming (paused, kept for learning)"]
+        PP["poll_polymarket.py"] --> K[("Kafka")] --> SS["spark_stream.py"] --> B[("Delta bronze/silver<br/>on S3")]
     end
 
-    subgraph S4["4. STREAM PROCESSING (paused)"]
-        SS["spark_stream.py<br/>Structured Streaming<br/>Kafka to Delta"]
+    subgraph MODEL["dbt + DuckDB"]
+        RAW[("data/raw<br/>bronze history,<br/>Open-Meteo weather")]
+        MA[("data/marts")]
     end
 
-    subgraph S5["5. DELTA LAKE MEDALLION (S3, paused)"]
-        B[("Bronze<br/>raw Polymarket events")]
-        S[("Silver<br/>silver_transform.py<br/>cleaned rows, insert-only MERGE")]
-    end
+    DASH["dashboard.py<br/>storm timelines"]
 
-    subgraph S6["6. LOCAL FILES (in the repo)"]
-        RAW[("data/raw<br/>bronze Polymarket history,<br/>Open-Meteo weather")]
-    end
-
-    subgraph S7["7. TRANSFORMATION (dbt + DuckDB)"]
-        ST["Staging views"]
-        MA["Marts (gold)<br/>data/marts/*.parquet"]
-    end
-
-    subgraph S8["8. SERVING"]
-        DASH["dashboard.py<br/>Streamlit Community Cloud"]
-    end
-
-    CLOB ==> PP
-    PP ==> K
-    K ==> SS
-    SS ==> B
-    B ==> S
+    NHCA --> REF
+    TR --> REF
+    PH --> REF
+    REF --> LL --> RES
+    COL --> REL --> FR
     B -. exported copy .-> RAW
-
-    PH -.-> BP
-    OM -.-> BW
-    BP -.-> RAW
-    BW -.-> RAW
-
-    RAW ==> ST
-    ST ==> MA
-    MA ==> DASH
+    RAW --> MA
+    REF --> DASH
+    RAW --> DASH
+    RES --> DASH
 ```
 
-The live path (solid arrows on the left) streamed Polymarket prices into Delta Lake on S3 while AWS was live. The bronze table was exported to `data/raw/bronze_polymarket_events.parquet`, and dbt builds the marts from that file and the Open-Meteo weather file. The dashboard reads the marts. Weather has no live path (see [Weather data](#weather-data)). There is no loader yet that writes backfill files into bronze.
+- **Event study:** NHC bulletins, Polymarket trades and price history are fetched in batch into `data/reference/`. `src/lead_lag.py` runs the pre-registered test and writes aggregated results to `analysis/results/`. These inputs and results are frozen (`tests/test_frozen_inputs.py`).
+- **Dashboard:** reads only committed files: NHC bulletins, the half-hourly prices, the bronze history of the Cat 5 market, and the primary result.
+- **Live collection:** Polymarket books, quotes and trade counts every 30 minutes, and Open-Meteo weather daily, into monthly release assets. NHC is not collected live.
+- **Streaming (paused):** Polymarket prices once flowed through Kafka and Spark into Delta Lake on S3. The bronze table was exported to `data/raw/bronze_polymarket_events.parquet`, which dbt models with the Open-Meteo weather file.
 
 ***
 
@@ -87,8 +97,10 @@ The live path (solid arrows on the left) streamed Polymarket prices into Delta L
 
 | Source | What it provides | Cadence |
 | - | - | - |
-| [Polymarket CLOB API](https://docs.polymarket.com) | Live midpoint odds on Cat 5 hurricane US landfall | Every 30 seconds while live |
-| [Polymarket price history](https://data-api.polymarket.com/v2/prices-history) | Historical odds. Fine-grained history reaches back only about 90 days | Batch, `backfill_polymarket.py` |
+| [NHC](https://www.nhc.noaa.gov/) via the [Iowa State IEM archive](https://mesonet.agron.iastate.edu/) | Atlantic outlooks (TWOAT) and public advisories (TCPAT1–5), raw text, 2025 and 2026 seasons. Stored in `data/reference/nhc_raw_*.json` | Batch, `backfill_nhc.py` |
+| [Polymarket data API](https://docs.polymarket.com) trades | Trades of 2025 and 2026 storm markets, without trader fields. `data/reference/trades.parquet`, **not committed** | Batch, `backfill_trades.py` |
+| [Polymarket CLOB API](https://docs.polymarket.com) | Live midpoint odds on Cat 5 hurricane US landfall (paused streaming path); order books for live collection | Every 30 seconds while streaming; every 30 minutes on GitHub Actions |
+| [Polymarket price history](https://data-api.polymarket.com/v2/prices-history) | Historical odds, including the half-hourly prices in `data/reference/prices_30min.parquet`. Fine-grained history reaches back only about 90 days | Batch, `backfill_polymarket.py` |
 | [Open-Meteo](https://open-meteo.com/) archive | Hourly modelled historical conditions for Miami, New Orleans, and Houston: wind speed and gusts (m/s), sea-level pressure, humidity, temperature. Stored in `data/raw/weather_open_meteo.parquet` (May 23 to Aug 17 2026) | Batch, `backfill_weather.py` |
 
 ***
@@ -106,7 +118,7 @@ A scheduled GitHub Actions job (`.github/workflows/collect.yml`, `src/live_colle
 | `runs` | One row per 30-minute slot that ran: markets, books, errors | every 30 minutes | slot |
 | `weather` | Open-Meteo hourly modelled historical conditions, last 3 complete days | daily | city, hour |
 
-- **Where it goes.** Monthly [GitHub Release](https://github.com/praneel-thoom/polymarket-weather-pipeline/releases) assets in this repo (`live-YYYY-MM`, one parquet file per dataset), never git commits, so cloning the repo does not grow with the data. There is no retention limit. At today's 5 tracked markets a month is about 108,000 order-book rows and 7,200 quote rows; the file size will be stated once a month of real data exists.
+- **Where it goes.** Monthly [GitHub Release](https://github.com/praneel-thoom/polymarket-weather-pipeline/releases) assets in this repo (`live-YYYY-MM`, one parquet file per dataset), never git commits, so cloning the repo does not grow with the data. There is no retention limit. Each tracked market adds 20 order-book rows (10 levels a side, `BOOK_LEVELS` in `src/live_collect.py`), 1 quote row and 1 trade-count row per 30-minute slot.
 - **Reruns add nothing.** Each run downloads the month's asset, appends its rows and keeps the first row for each key. It checks that keys are unique, columns are unchanged and the row count has not fallen, then uploads under a new name and downloads it again to compare the bytes. Only then does it delete the assets it read; if the upload or the comparison fails, it deletes the new asset instead and keeps the old one. A store error (other than a month with no release yet) stops the run rather than being read as an empty month, and a concurrency group stops two runs writing at once. Weather hours with any missing value are left for a later run to store complete.
 - **Two times on every row:** the time the information describes (slot, book timestamp, window end, weather hour) and `ingested_utc`.
 - **Freshness fails visibly.** `.github/workflows/freshness.yml` runs hourly: `dbt source freshness` (`weather_markets/models/live/sources.yml`) errors when Polymarket data is over 4 hours old or weather over 3 days old, which turns the badge above red and makes GitHub send a failed-run email. The run summary lists the latest fetch per dataset and the expected against captured 30-minute slots for the last day, the last week and since collection began. A slot counts as captured only if its run stored order books.
@@ -143,15 +155,11 @@ flowchart LR
         SA["mart_signal_accuracy<br/>moves over 5%<br/>by direction and magnitude"]
     end
 
-    DASH["Streamlit dashboard"]
-
     SPM ==> SPE
     SWX ==> SWF
     SPE ==> LL
     SWF ==> LL
     SPE ==> SA
-    LL ==> DASH
-    SA ==> DASH
 ```
 
 | Model | Layer | Purpose |
@@ -170,7 +178,7 @@ dbt tests check that each price is unique per timestamp and market, that keys ar
 - **Checkpointed recovery.** The streaming queries write checkpoints to S3, so a restarted job resumes from its last committed offset.
 - **Retry-safe silver.** Each silver batch is written with an insert-only Delta MERGE on `event_time` plus `market_id`, so a retried or replayed batch inserts nothing. A Spark test runs the same batch twice, with a duplicate row and a conflicting key, and checks the row count does not change.
 - **Compaction.** The bronze and silver tables use Delta auto-compaction, so small files are merged as they are written, without a scheduler. `compact_silver.py` runs a full OPTIMIZE and a VACUUM with the 7-day default retention and the safety check on.
-- **Small files and checkpoint growth.** The live run committed every 30 to 60 seconds, about 45,000 commits per Polymarket table in 16 days, and every tenth commit wrote a checkpoint listing every live file. In the backup, the bronze Polymarket table holds 0.11 GB of data but 10.25 GB of checkpoints (4,471 of them), and about 98% of the 19 GB backup is checkpoints. Both streams now use a 10-minute trigger and Delta auto-compaction (`src/delta_settings.py`).
+- **Small files and checkpoint growth.** The live run committed every micro-batch, and every tenth commit wrote a checkpoint listing every live file. In the backup, the bronze Polymarket table reached version 45,067 and holds 0.11 GB of data but 10.25 GB of checkpoints (4,471 of them), and 97.9% of the 19.7 GB backup is checkpoints (`docs/backup_delta_stats.json`, measured read-only by `scripts/measure_backup.py`). Both streams now use a 10-minute trigger and Delta auto-compaction (`src/delta_settings.py`).
 
   **Local simulation, not production.** `scripts/simulate_small_files.py` replays one day of polling (one row every 30 seconds, 2,880 rows) into a local Delta table with Spark 3.5.3 and Delta 3.2.0, measured after 24 simulated hours (raw results, including 6, 12 and 18 hours: `docs/small_files_simulation.json`):
 
@@ -196,7 +204,7 @@ Weather data by [Open-Meteo.com](https://open-meteo.com/), licensed under [CC BY
 
 **Changes:** we selected the variables and the three cities, renamed the columns, and requested wind in m/s and pressure at mean sea level. Values are otherwise unmodified. These are modelled historical conditions, not forecasts.
 
-**Why the weather source changed.** The original live run (July 17 to August 17 2026) polled Tomorrow.io. Tomorrow.io's terms prohibit redistributing or storing its raw feed, so the repository no longer includes that data, and the poller and the streaming weather queries have been removed. All weather from May 23 to August 17 2026 was refetched from the Open-Meteo archive, and the dashboard uses it through the dbt marts at hourly resolution.
+**Why the weather source changed.** The original live run (July 17 to August 17 2026) polled Tomorrow.io. Tomorrow.io's terms prohibit redistributing or storing its raw feed, so the repository no longer includes that data, and the poller and the streaming weather queries have been removed. All weather from May 23 to August 17 2026 was refetched from the Open-Meteo archive, and the dbt marts use it at hourly resolution. The dashboard no longer shows weather, because the weather comparison is untested.
 
 ***
 
@@ -223,7 +231,7 @@ make setup build test dashboard
 
 ## Full Streaming Setup
 
-Kafka and Spark are kept for learning. About 3,300 messages a day do not need them, and live collection runs as the batch GitHub Actions job above. The order-book websocket that would give them real work needs an always-on host, so it is not built.
+Kafka and Spark are kept for learning. The 30-second poller produced 2,862 rows a day for one market (full days Aug 3 to 16 2026 in `data/raw/bronze_polymarket_events.parquet`), which does not need them, and live collection runs as the batch GitHub Actions job above. The order-book websocket that would give them real work needs an always-on host, so it is not built.
 
 **Requirements:** Python 3, Docker, Java 17, and an AWS account.
 
@@ -265,12 +273,14 @@ python src/backfill_polymarket.py --start 2026-12-21 --end 2026-12-22   # defaul
 
 ## Known Limitations
 
-- The marts and dashboard cover May 23 to Aug 17 2026. New live data goes to release assets (see [Live collection](#live-collection-github-actions)) and is not yet modelled into the marts.
+- The marts cover May 23 to Aug 17 2026. The dashboard covers the 8 storms of 2026 with committed price data; the 13 storms of 2025 have prices only in the uncommitted trades file. New live data goes to release assets (see [Live collection](#live-collection-github-actions)) and is not yet modelled.
+- The dashboard shows markets with price data in each storm window. That is not the event study's eligibility rule, which needs trade counts the committed price files do not have.
+- The weather comparison is untested.
 - There is no market data from July 18 to August 1, when the pipeline was down.
 - Prices before July 17 come from an hourly historical backfill, not the 30-second live poller.
 - A price change is left empty when the previous price is more than 65 minutes old. The limit is 65 rather than 60 minutes because backfill prices arrive roughly hourly, a few seconds either side, and a strict hour would drop genuine hour-to-hour changes.
 - The moves over 5% mix two kinds of change: hourly changes from the backfill before July 17, and 30-second changes from the live poller after it. A move over an hour and a move over 30 seconds are not comparable, so the counts by period should not be read as a change in market behaviour.
-- One market (Cat 5 hurricane US landfall) and three Gulf Coast cities, so any findings would be exploratory.
+- The marts hold one market (Cat 5 hurricane US landfall) and three Gulf Coast cities.
 - Weather is hourly modelled historical conditions from Open-Meteo, not forecasts and not station observations, so it cannot show when a forecast changed.
 
 ***
@@ -291,7 +301,13 @@ src/
 ├── live_store.py            Keep-first merges and monthly release assets
 ├── live_freshness.py        Freshness and 30-minute slot coverage summary
 ├── live_rules.py            Which open markets the live collector tracks
-└── dashboard.py             Streamlit dashboard (reads data/marts)
+├── backfill_nhc.py          NHC outlooks and advisories (Iowa State archive)
+├── backfill_trades.py       Polymarket trades without trader fields (not committed)
+├── find_storm_markets.py    2025 storm markets
+├── nhc_text.py              Issue times and fields from NHC bulletins
+├── lead_lag.py              Phase 4 event study (analysis/METHOD.md)
+├── storm_timeline.py        Storm timelines for the dashboard, from committed files
+└── dashboard.py             Streamlit dashboard: one storm at a time
 
 weather_markets/             dbt project (profiles.yml included)
 ├── models/staging/          Staging views over data/raw
@@ -302,13 +318,14 @@ weather_markets/             dbt project (profiles.yml included)
 
 data/
 ├── raw/                     Bronze Polymarket history, Open-Meteo weather
-├── marts/                   Mart parquet files read by the dashboard
+├── marts/                   Mart parquet files built by dbt
 ├── sample/                  Small Polymarket samples with their real defects
 └── reference/               Markets, 30-minute prices, NHC outlooks and advisories
 
 tests/                       pytest tests and fixtures
-scripts/                     Sample and export scripts, mart comparison, small-files simulation
-docs/                        Small-files simulation results
+scripts/                     Sample, chart, data dictionary and backup-measurement scripts, mart comparison, small-files simulation
+analysis/                    METHOD.md, market rules, notebook, frozen results
+docs/                        DECISIONS.md, DATA_DICTIONARY.md, README chart, small-files and backup measurements
 .github/workflows/ci.yml     CI: make setup build test, mart comparison, Spark test
 .github/workflows/collect.yml    Live collection every 30 minutes, weather daily
 .github/workflows/freshness.yml  Hourly freshness check and coverage summary
@@ -329,7 +346,15 @@ docker-compose.yml           Kafka and Zookeeper
 | Transformation | dbt with DuckDB adapter |
 | Testing | pytest, ruff, dbt tests, GitHub Actions |
 | Dashboard | Streamlit Community Cloud |
-| Data sources | Polymarket CLOB and data APIs, Open-Meteo |
+| Data sources | Polymarket Gamma, CLOB and data APIs, NHC (Iowa State archive), Open-Meteo |
+| Live collection | GitHub Actions, GitHub Release assets |
+
+***
+
+## More
+
+- [`docs/DECISIONS.md`](docs/DECISIONS.md): why DuckDB, why Kafka and why it is not needed at this volume, what I would change.
+- [`docs/DATA_DICTIONARY.md`](docs/DATA_DICTIONARY.md): every data file, its key, time columns and units.
 
 ***
 

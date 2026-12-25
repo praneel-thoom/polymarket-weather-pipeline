@@ -1,0 +1,3 @@
+# Light theme: the chart colours are chosen for a white background.
+[theme]
+base = "light"

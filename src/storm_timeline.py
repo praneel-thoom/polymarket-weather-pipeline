@@ -1,0 +1,117 @@
+"""Storm timelines for the dashboard, built only from files committed to the repo.
+
+Prices: data/reference/prices_30min.parquet (half-hourly, Sep 25 to Dec 24 2026, 90 markets) and
+data/raw/bronze_polymarket_events.parquet (the Cat 5 US landfall market, May 23 to Aug 18 2026).
+NHC: data/reference/nhc_raw_2025.json and nhc_raw_2026.json, parsed by lead_lag / nhc_text.
+Market questions: data/reference/markets.csv and markets_2025.csv.
+
+The markets shown for a storm are simply those with price data in its window. This is NOT the
+Phase 4 eligibility rule, which needs trade counts that the committed price files do not have.
+The 2025 storms have no committed prices (their prices exist only in the gitignored trades file).
+"""
+from pathlib import Path
+
+import pandas as pd
+
+import lead_lag as ll
+
+REPO = Path(__file__).resolve().parent.parent
+NHC = {2025: REPO / "data/reference/nhc_raw_2025.json", 2026: REPO / "data/reference/nhc_raw_2026.json"}
+PRICES_30MIN = REPO / "data/reference/prices_30min.parquet"
+BRONZE = REPO / "data/raw/bronze_polymarket_events.parquet"
+MARKETS = [REPO / "data/reference/markets.csv", REPO / "data/reference/markets_2025.csv"]
+RULES = REPO / "analysis/market_rules.csv"
+SUMMARY = REPO / "analysis/results/summary.csv"
+
+BEFORE = pd.Timedelta(days=2)     # window: 2 days before the first outlook rise or first advisory
+AFTER = pd.Timedelta(days=1)      # ... to 1 day after the last advisory
+GAP = pd.Timedelta(hours=24)      # a longer gap between prices, or a missing edge, marks the window partial
+BRONZE_QUESTION = "Will a Category 5 hurricane make landfall in the US in 2026? (bronze history)"
+
+
+def utc(seconds):
+    return pd.to_datetime(seconds, unit="s", utc=True)
+
+
+def load_nhc():
+    """Outlooks (year, time, highest 7-day chance), advisories, and events, both years."""
+    outlooks, advisories = [], []
+    for year, path in NHC.items():
+        outs, advs = ll.load_nhc(path)
+        outlooks += [{"year": year, "time": utc(t), "chance_7day": c} for t, c in outs]
+        advisories += [dict(a, year=year, time=utc(a["t"])) for a in advs]
+    events, _ = ll.build_events(NHC)
+    outlooks = pd.DataFrame(outlooks).sort_values("time", ignore_index=True)
+    advisories = pd.DataFrame(advisories).sort_values("time", ignore_index=True)
+    advisories["category"] = advisories.wind_mph.map(ll.category)
+    return outlooks, advisories, events
+
+
+def storms(advisories, events):
+    """One row per storm with an advisory: id, name, year, peak wind, timeline window."""
+    rows = []
+    for sid, g in advisories.groupby("storm_id"):
+        rises = events[(events.cluster == sid) & (events.kind == "outlook_rise")].time
+        start = min([g.time.min(), *rises]) - BEFORE
+        rows.append({"storm_id": sid, "name": g.headline.iloc[-1].split()[-1], "year": int(g.year.iloc[0]),
+                     "peak_wind_mph": int(g.wind_mph.max()), "start": start, "end": g.time.max() + AFTER})
+    return pd.DataFrame(rows).sort_values(["year", "storm_id"], ignore_index=True)
+
+
+def load_prices():
+    """Both committed price files as one long table: source, condition_id, question, scope, time, price."""
+    questions = pd.concat([pd.read_csv(p, usecols=["condition_id", "question", "volume"]) for p in MARKETS])
+    questions = questions.drop_duplicates("condition_id")
+    scope = pd.read_csv(RULES, usecols=["condition_id", "scope"])
+    p30 = pd.read_parquet(PRICES_30MIN, columns=["condition_id", "ts", "price"]).rename(columns={"ts": "time"})
+    p30 = p30.merge(questions, on="condition_id", how="left").merge(scope, on="condition_id", how="left")
+    p30["source"] = "prices_30min"
+    bronze = pd.read_parquet(BRONZE, columns=["market_id", "event_time", "yes_price"])
+    bronze = bronze.rename(columns={"market_id": "condition_id", "event_time": "time", "yes_price": "price"})
+    bronze = bronze.assign(question=BRONZE_QUESTION, scope="season", source="bronze", volume=float("nan"))
+    out = pd.concat([p30, bronze], ignore_index=True)
+    return out.dropna(subset=["price"]).sort_values("time", ignore_index=True)
+
+
+def coverage(storm, prices):
+    """Price coverage of one storm window: markets, points, sources, first/last price, partial flag."""
+    w = prices[(prices.time >= storm.start) & (prices.time <= storm.end)]
+    if w.empty:
+        return {"markets": 0, "points": 0, "sources": "", "first": pd.NaT, "last": pd.NaT, "partial": False}
+    times = w.time.drop_duplicates().sort_values()
+    partial = (times.iloc[0] - storm.start > GAP or storm.end - times.iloc[-1] > GAP
+               or times.diff().max() > GAP)
+    return {"markets": w.condition_id.nunique(), "points": len(w), "sources": ", ".join(sorted(w.source.unique())),
+            "first": times.iloc[0], "last": times.iloc[-1], "partial": bool(partial)}
+
+
+def storm_table(storm_rows, prices):
+    """Every storm with its price coverage."""
+    cov = pd.DataFrame([coverage(s, prices) for s in storm_rows.itertuples()])
+    return pd.concat([storm_rows, cov], axis=1)
+
+
+def label(row):
+    n = row["markets"]
+    text = f"{row['name']} ({row['year']}, {row['storm_id']}) · {n} market{'' if n == 1 else 's'}"
+    return text + (" · partial price coverage" if row["partial"] else "")
+
+
+def window(frame, storm, column="time"):
+    return frame[(frame[column] >= storm["start"]) & (frame[column] <= storm["end"])]
+
+
+def default_highlight(window_prices, storm_id, n=3):
+    """Markets to colour by default: those specific to this storm, else the n with most total volume (markets.csv)."""
+    markets = window_prices.drop_duplicates("condition_id")
+    own = markets[markets.scope == storm_id]
+    if not own.empty:
+        return own.condition_id.tolist()[:8]
+    return markets.sort_values("volume", ascending=False, na_position="last").condition_id.tolist()[:n]
+
+
+def primary_result():
+    """The pre-registered primary result, as written by src/lead_lag.py."""
+    row = pd.read_csv(SUMMARY).query("analysis == 'PRIMARY outlook_rise' and side == 'pre'").iloc[0]
+    return {"estimate": row.estimate, "ci_low": row.ci_low, "ci_high": row.ci_high, "p_value": row.p_value,
+            "n_events": int(row.n_events), "n_clusters": int(row.n_clusters)}
