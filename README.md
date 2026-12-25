@@ -16,7 +16,7 @@ Numbers: the primary row of [`analysis/results/summary.csv`](analysis/results/su
 
 ## The Question
 
-**Main question: do Polymarket hurricane-market odds move before NHC information?** If traders react before the National Hurricane Center raises its formation odds or starts advisories, the market carries information NHC has not yet published. If not, the market follows public information. This is answered above with a pre-registered event study.
+**Main question: do Polymarket hurricane-market odds move before NHC information?** If traders react before the National Hurricane Center raises its formation odds or starts advisories, the market carries information NHC has not yet published. A null result would not show that it simply follows NHC, only that this test found no lead. This is answered above with a pre-registered event study.
 
 **Untested: the weather comparison.** The dbt marts line the Cat 5 landfall market's hourly price up with modelled weather for Miami, New Orleans and Houston, but no lead/lag test has been run on weather, so this repository makes no claim about whether odds move before or after weather changes.
 
