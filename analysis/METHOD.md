@@ -190,6 +190,44 @@ pre-window trade counts only. No prices were used.
 - `analysis/results/`: aggregated CSVs (events, per-cluster moves, placebo and bootstrap summaries).
 - The README opens with the primary estimate, its 95% CI and the number of storms.
 
+## Amendments before results
+
+Made on **2026-12-24**, after `a958ba8` and before any result was computed. Where they conflict with
+the text above, these amendments win.
+
+1. **How the confidence interval is built.**
+   - For each real event, compute its **expected placebo value**: the mean over all eligible placebo
+     times in the same year within 30 days of the event, using the same measure and market rules.
+   - Take real minus expected for each event, and average these differences within each storm
+     cluster.
+   - The **estimate** is the mean of the cluster differences over clusters. The **95% CI** is the
+     percentile interval from 10,000 bootstrap resamples of those cluster differences.
+   - The 5,000 placebo draws are kept for the **p-value only**.
+   - This replaces pairing each bootstrap resample with one fresh placebo draw.
+   - *Reason:* pairing with a single draw counts placebo sampling noise as if it were uncertainty in
+     the estimate, which widens the interval for no good reason. Comparing each event with its own
+     expected placebo value also keeps the comparison matched in year and season.
+2. **New secondary analysis: the primary test in cents.** The same outlook-rise test, placebo,
+   averaging and CI as the primary, but on signed price changes in cents instead of log-odds:
+   *d* · 100 · (*p(t0)* − *p(t0 − 24h)*) before the event, and the matching change after it. *p* is
+   the same last-trade YES price, without the 0.01 to 0.99 clipping.
+   - *Reason:* log-odds magnify moves near 0 and 1, where many of these markets trade. Cents show
+     whether the result depends on that scale and are easier to read.
+3. **New Limitations section** (below).
+   - *Reason:* to state, before results, the known weaknesses that limit what any result can show.
+
+## Limitations
+
+- **Basin-wide maximum chance.** Outlook rises use the highest 7-day chance over all systems in an
+  outlook. A single system's rise can be missed when another system already has a higher chance. It
+  can also be blurred or faked when systems appear, merge or drop out between outlooks.
+- **Thin trading leaves stale prices.** Prices come from the last trade, and many markets trade only
+  a few times a day or less. A market with no trade in the window shows no move, even if its fair
+  price changed, which biases moves toward zero. Price age is reported (secondary analysis 10), but
+  it cannot be corrected.
+- **Strengthening rests on 5 storms**, all from 2025 (Erin, Gabrielle, Humberto, Imelda, Melissa).
+  Its intervals will be wide and it is descriptive only.
+
 ## Changes after results
 
 None yet.
